@@ -10,6 +10,10 @@ const POSTGRES_CONN =
   process.env.POSTGRES_URL ||
   process.env.POSTGRES_PRISMA_URL ||
   process.env.POSTGRES_URL_NON_POOLING ||
+  process.env.SUPABASE_DB_URL ||
+  process.env.SUPABASE_DATABASE_URL ||
+  process.env.SUPABASE_POSTGRES_URL ||
+  process.env.STORAGE_POSTGRES_URL ||
   '';
 
 export const IS_POSTGRES = Boolean(POSTGRES_CONN && POSTGRES_CONN.trim().length > 0);
@@ -453,10 +457,17 @@ async function initPostgresSchemaAndSeed(): Promise<void> {
     );
   `);
 
-  const existingSiteContent = await dbGet<{ key: string }>("SELECT key FROM site_settings WHERE key = 'site_content'");
+  const existingSiteContent = await dbGet<{ key: string; updated_by?: string }>(
+    "SELECT key, updated_by FROM site_settings WHERE key = 'site_content'"
+  );
   if (!existingSiteContent) {
     await dbRun(
       `INSERT INTO site_settings (key, value_json, updated_by) VALUES ('site_content', ?, 'system')`,
+      [JSON.stringify(DEFAULT_SITE_CONTENT)]
+    );
+  } else if (existingSiteContent.updated_by === 'system') {
+    await dbRun(
+      `UPDATE site_settings SET value_json = ?, updated_at = CURRENT_TIMESTAMP WHERE key = 'site_content' AND updated_by = 'system'`,
       [JSON.stringify(DEFAULT_SITE_CONTENT)]
     );
   }
@@ -865,12 +876,16 @@ function initSqliteSchemaAndSeed(): void {
   `);
 
   const existingSqliteSite = db
-    .prepare("SELECT key FROM site_settings WHERE key = 'site_content'")
-    .get() as { key: string } | undefined;
+    .prepare("SELECT key, updated_by FROM site_settings WHERE key = 'site_content'")
+    .get() as { key: string; updated_by?: string } | undefined;
   if (!existingSqliteSite) {
     db.prepare(`INSERT INTO site_settings (key, value_json, updated_by) VALUES ('site_content', ?, 'system')`).run(
       JSON.stringify(DEFAULT_SITE_CONTENT)
     );
+  } else if (existingSqliteSite.updated_by === 'system') {
+    db.prepare(
+      `UPDATE site_settings SET value_json = ?, updated_at = datetime('now') WHERE key = 'site_content' AND updated_by = 'system'`
+    ).run(JSON.stringify(DEFAULT_SITE_CONTENT));
   }
 
   ensureSqliteColumn(db, 'loans', 'notes', "TEXT DEFAULT ''");

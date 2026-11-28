@@ -133,12 +133,26 @@ function getSqlite(): DatabaseSync {
   return sqliteDb;
 }
 
+function stripSslParamsFromPgUrl(conn: string): string {
+  try {
+    const parsed = new URL(conn);
+    for (const key of ['sslmode', 'ssl', 'sslcert', 'sslkey', 'sslrootcert', 'uselibpqcompat']) {
+      parsed.searchParams.delete(key);
+    }
+    return parsed.toString();
+  } catch {
+    return conn;
+  }
+}
+
 function getPgPool(): Pool {
   if (!pgPool) {
     const isLocal = POSTGRES_CONN.includes('localhost') || POSTGRES_CONN.includes('127.0.0.1');
+    const hasSslDisable = /[?&]sslmode=disable\b/i.test(POSTGRES_CONN);
+    const cleanConn = stripSslParamsFromPgUrl(POSTGRES_CONN);
     pgPool = new Pool({
-      connectionString: POSTGRES_CONN,
-      ssl: isLocal ? false : { rejectUnauthorized: false },
+      connectionString: cleanConn,
+      ssl: isLocal || hasSslDisable ? false : { rejectUnauthorized: false },
       max: 5,
       connectionTimeoutMillis: 10000,
       idleTimeoutMillis: 20000,
@@ -555,6 +569,14 @@ async function initPostgresSchemaAndSeed(): Promise<void> {
       updated_by TEXT DEFAULT 'system',
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
+
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT UNIQUE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_url TEXT DEFAULT '';
+    ALTER TABLE investors ADD COLUMN IF NOT EXISTS father_name TEXT DEFAULT '';
+    ALTER TABLE investors ADD COLUMN IF NOT EXISTS nid TEXT DEFAULT '';
+    ALTER TABLE investors ADD COLUMN IF NOT EXISTS initial_capital DOUBLE PRECISION NOT NULL DEFAULT 0;
+    ALTER TABLE investors ADD COLUMN IF NOT EXISTS monthly_savings DOUBLE PRECISION NOT NULL DEFAULT 0;
   `);
 
   const existingSiteContent = await dbGet<{ key: string; updated_by?: string }>(

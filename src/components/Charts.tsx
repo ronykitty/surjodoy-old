@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { formatBDT, toBanglaDigits } from '../lib/bijoy';
+import { InvestorRecord } from '../types';
 
 interface CashflowPoint {
   month: string;
@@ -9,16 +10,17 @@ interface CashflowPoint {
 
 export function CashflowChart({ data }: { data: CashflowPoint[] }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const maxVal = Math.max(10000, ...data.flatMap((d) => [d.collected, d.disbursed]));
+  const safeData = data.length > 0 ? data : [{ month: 'চলতি মাস', collected: 0, disbursed: 0 }];
+  const maxVal = Math.max(10000, ...safeData.flatMap((d) => [d.collected, d.disbursed]));
 
   return (
     <div className="w-full">
       <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
         <div>
-          <h3 className="text-base font-semibold text-slate-900">মাসিক ঋণ বিতরণ ও কিস্তি আদায়</h3>
-          <p className="text-xs text-slate-500 mt-0.5">সর্বশেষ ৬ মাসের নগদ প্রবাহ তুলনা (টাকায়)</p>
+          <h3 className="text-base font-bold text-slate-900">মাসিক ঋণ বিতরণ ও কিস্তি আদায়</h3>
+          <p className="text-xs text-slate-500 mt-0.5">সর্বশেষ ১২ মাসের নগদ প্রবাহের তুলনামূলক চিত্র (টাকায়)</p>
         </div>
-        <div className="flex items-center gap-5 text-xs text-slate-600">
+        <div className="flex items-center gap-5 text-xs font-medium text-slate-600">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-sm bg-[#0B5D38]" />
             কিস্তি আদায়
@@ -30,47 +32,46 @@ export function CashflowChart({ data }: { data: CashflowPoint[] }) {
         </div>
       </div>
 
-      <div className="relative h-56 flex items-end gap-3 sm:gap-5 pt-6 pb-2 border-b border-slate-200">
-        {/* Horizontal grid lines */}
+      <div className="relative h-60 flex items-end gap-2 sm:gap-3 pt-8 pb-2 pl-16 border-b border-slate-200">
         {[0.25, 0.5, 0.75, 1].map((ratio) => (
           <div
             key={ratio}
-            className="absolute left-0 right-0 border-t border-dashed border-slate-200/80 pointer-events-none flex items-center"
-            style={{ bottom: `${ratio * 180 + 8}px` }}
+            className="absolute left-0 right-0 border-t border-dashed border-slate-200/90 pointer-events-none flex items-center"
+            style={{ bottom: `${ratio * 184 + 8}px` }}
           >
-            <span className="text-[10px] font-mono tabular-nums text-slate-400 -mt-4 bg-white pr-1.5">
+            <span className="text-[10px] font-mono tabular-nums text-slate-400 bg-white pr-2 -mt-0.5 w-16 text-right">
               {formatBDT(Math.round(maxVal * ratio))}
             </span>
           </div>
         ))}
 
-        {data.map((point, idx) => {
-          const collectedH = Math.max(8, Math.round((point.collected / maxVal) * 170));
-          const disbursedH = Math.max(8, Math.round((point.disbursed / maxVal) * 170));
+        {safeData.map((point, idx) => {
+          const collectedH = point.collected > 0 ? Math.max(8, Math.round((point.collected / maxVal) * 180)) : 3;
+          const disbursedH = point.disbursed > 0 ? Math.max(8, Math.round((point.disbursed / maxVal) * 180)) : 3;
           const isHovered = hoverIdx === idx;
 
           return (
             <div
-              key={point.month}
+              key={`${point.month}-${idx}`}
               onMouseEnter={() => setHoverIdx(idx)}
               onMouseLeave={() => setHoverIdx(null)}
               className="relative flex-1 flex flex-col items-center justify-end h-full group cursor-pointer"
             >
               {isHovered && (
-                <div className="absolute -top-2 z-20 bg-slate-900 text-white text-xs rounded-lg px-2.5 py-1.5 shadow-lg whitespace-nowrap pointer-events-none">
-                  <div className="font-semibold mb-0.5">{point.month}</div>
+                <div className="absolute -top-3 z-20 bg-slate-900 text-white text-xs rounded-lg px-3 py-2 shadow-lg whitespace-nowrap pointer-events-none">
+                  <div className="font-semibold mb-1 text-slate-200">{point.month}</div>
                   <div className="font-mono tabular-nums text-emerald-300">আদায়: {formatBDT(point.collected)}</div>
                   <div className="font-mono tabular-nums text-orange-300">বিতরণ: {formatBDT(point.disbursed)}</div>
                 </div>
               )}
 
-              <div className="flex items-end gap-1.5 z-10">
+              <div className="flex items-end gap-1 z-10">
                 <div
-                  className="w-4 sm:w-6 rounded-t bg-[#0B5D38] transition-all duration-200 group-hover:opacity-90"
+                  className="w-2.5 sm:w-4 rounded-t bg-[#0B5D38] transition-all duration-200 group-hover:bg-[#074227]"
                   style={{ height: `${collectedH}px` }}
                 />
                 <div
-                  className="w-4 sm:w-6 rounded-t bg-[#F58220] transition-all duration-200 group-hover:opacity-90"
+                  className="w-2.5 sm:w-4 rounded-t bg-[#F58220] transition-all duration-200 group-hover:bg-orange-600"
                   style={{ height: `${disbursedH}px` }}
                 />
               </div>
@@ -79,9 +80,9 @@ export function CashflowChart({ data }: { data: CashflowPoint[] }) {
         })}
       </div>
 
-      <div className="flex items-center justify-between gap-2 pt-2.5">
-        {data.map((point) => (
-          <div key={point.month} className="flex-1 text-center text-[11px] text-slate-600 truncate">
+      <div className="flex items-center justify-between gap-1 pl-16 pt-2.5">
+        {safeData.map((point, idx) => (
+          <div key={`${point.month}-lbl-${idx}`} className="flex-1 text-center text-[10px] sm:text-[11px] text-slate-600 truncate">
             {point.month}
           </div>
         ))}
@@ -153,28 +154,81 @@ export function PortfolioDonutChart({
         </div>
       </div>
 
-      <div className="flex-1 w-full space-y-2.5 text-sm">
-        <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
-          <span className="flex items-center gap-2 text-slate-700">
+      <div className="flex-1 w-full space-y-2.5 text-xs">
+        <div className="flex items-center justify-between py-2 border-b border-slate-100">
+          <span className="flex items-center gap-2 text-slate-700 font-medium">
             <span className="w-2.5 h-2.5 rounded-sm bg-[#0B5D38]" />
             চলমান ঋণ
           </span>
-          <span className="font-mono tabular-nums font-semibold text-slate-900">{toBanglaDigits(activeLoans)}টি</span>
+          <span className="font-mono tabular-nums font-bold text-slate-900">{toBanglaDigits(activeLoans)}টি</span>
         </div>
-        <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
-          <span className="flex items-center gap-2 text-slate-700">
+        <div className="flex items-center justify-between py-2 border-b border-slate-100">
+          <span className="flex items-center gap-2 text-slate-700 font-medium">
             <span className="w-2.5 h-2.5 rounded-sm bg-sky-600" />
             পরিশোধিত ঋণ
           </span>
-          <span className="font-mono tabular-nums font-semibold text-slate-900">{toBanglaDigits(closedLoans)}টি</span>
+          <span className="font-mono tabular-nums font-bold text-slate-900">{toBanglaDigits(closedLoans)}টি</span>
         </div>
-        <div className="flex items-center justify-between py-1.5">
-          <span className="flex items-center gap-2 text-slate-700">
+        <div className="flex items-center justify-between py-2">
+          <span className="flex items-center gap-2 text-slate-700 font-medium">
             <span className="w-2.5 h-2.5 rounded-sm bg-red-600" />
             বকেয়া / বিলম্বিত
           </span>
-          <span className="font-mono tabular-nums font-semibold text-red-700">{toBanglaDigits(overdueLoans)}টি</span>
+          <span className="font-mono tabular-nums font-bold text-red-700">{toBanglaDigits(overdueLoans)}টি</span>
         </div>
+      </div>
+    </div>
+  );
+}
+
+export function FounderCapitalBarChart({ investors }: { investors: InvestorRecord[] }) {
+  const maxCapital = Math.max(100000, ...investors.map((i) => Number(i.invested_amount || 0)));
+
+  return (
+    <div className="space-y-3.5">
+      {investors.map((inv) => {
+        const init = Number(inv.initial_capital || 0);
+        const sav = Number(inv.monthly_savings || 0);
+        const total = Number(inv.invested_amount || 0);
+        const initPct = Math.round((init / maxCapital) * 100);
+        const savPct = Math.round((sav / maxCapital) * 100);
+        return (
+          <div key={inv.id} className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <div className="font-semibold text-slate-800 truncate">
+                {inv.full_name}{' '}
+                <span className="font-mono text-[11px] font-normal text-slate-500">
+                  ({toBanglaDigits(inv.share_percent)}%)
+                </span>
+              </div>
+              <div className="font-mono tabular-nums font-bold text-slate-900 shrink-0">
+                {formatBDT(total)}
+              </div>
+            </div>
+            <div className="h-2.5 w-full bg-slate-100 rounded-full overflow-hidden flex">
+              <div
+                className="h-full bg-[#0B5D38]"
+                style={{ width: `${Math.min(100, initPct)}%` }}
+                title={`প্রাথমিক মূলধন: ${formatBDT(init)}`}
+              />
+              <div
+                className="h-full bg-[#F58220]"
+                style={{ width: `${Math.min(100 - initPct, savPct)}%` }}
+                title={`মাসিক সঞ্চয়: ${formatBDT(sav)}`}
+              />
+            </div>
+          </div>
+        );
+      })}
+      <div className="flex items-center gap-4 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-[#0B5D38]" />
+          প্রাথমিক মূলধন
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-[#F58220]" />
+          মাসিক সঞ্চয়
+        </span>
       </div>
     </div>
   );

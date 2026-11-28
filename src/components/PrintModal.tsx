@@ -104,7 +104,7 @@ export function PrintModal({ data, onClose }: { data: PrintableReceiptData; onCl
           {mode === 'thermal' ? (
             <div
               id="print-surface"
-              className="print-thermal w-[300px] bg-white text-black p-5 border border-slate-300 font-mono text-xs leading-relaxed"
+              className="print-thermal w-[300px] bg-white text-black p-5 border border-slate-300 font-sans text-xs leading-relaxed"
             >
               <div className="text-center border-b border-dashed border-black pb-3 mb-3">
                 <img
@@ -112,8 +112,9 @@ export function PrintModal({ data, onClose }: { data: PrintableReceiptData; onCl
                   alt="সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প"
                   className="h-16 mx-auto mb-1.5 object-contain"
                 />
-                <div className="text-[11px] font-sans">নতুন দিনের স্বপ্ন, আপনার পাশে আমরা</div>
-                <div className="text-[10px] mt-1">কিস্তি আদায়ের রসিদ</div>
+                <div className="text-[11px] font-medium">নতুন দিনের স্বপ্ন, আপনার পাশে আমরা</div>
+                <div className="text-[10px] text-slate-700">বন্দর, নারায়ণগঞ্জ-১৪১০</div>
+                <div className="text-[10px] font-semibold mt-1">কিস্তি আদায়ের রসিদ</div>
               </div>
 
               <div className="space-y-1 border-b border-dashed border-black pb-2.5 mb-2.5 text-[11px]">

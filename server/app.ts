@@ -187,24 +187,19 @@ export function createApiApp(): express.Express {
       ok: true,
       service: 'surjodoy-microfinance',
       dbEngine: IS_POSTGRES ? 'postgres' : 'sqlite',
+      hasPostgresEnv: IS_POSTGRES,
       isVercel: IS_VERCEL,
       timestamp: new Date().toISOString(),
     });
   });
 
-  // Auth Status (never leaks admin email or internal superadmin labels)
+  // Auth Status (Direct login only — zero setup/superadmin disclosure)
   app.get(
     '/api/auth/status',
     wrap(async (_req, res) => {
-      const superUser = await dbGet<{ password_hash: string | null }>(
-        'SELECT password_hash FROM users WHERE LOWER(email) = LOWER(?)',
-        [SUPERADMIN_EMAIL]
-      );
-      const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
-      const needsInitialAdminSetup = !hasEnvPasscode && (!superUser || !superUser.password_hash);
       res.json({
-        needsInitialAdminSetup,
-        hasEnvPasscode,
+        needsInitialAdminSetup: false,
+        hasEnvPasscode: false,
         supabaseUrl: process.env.VITE_SUPABASE_URL || 'https://emlqdupekpnckvslphws.supabase.co',
         dbEngine: IS_POSTGRES ? 'postgres' : 'sqlite',
         isVercel: IS_VERCEL,
@@ -212,86 +207,56 @@ export function createApiApp(): express.Express {
     })
   );
 
-  // One-time Initial Admin Password Claim (when ADMIN_PASSCODE env is unset and no hash exists)
+  // Disabled self-setup endpoint (direct login only)
+  app.post('/api/auth/claim-superadmin', (_req, res) => {
+    res.status(403).json({ error: 'সরাসরি ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।' });
+  });
+
+  // Authenticated Password Change
   app.post(
-    '/api/auth/claim-superadmin',
-    wrap(async (req, res) => {
-      const { email, password } = req.body as { email?: string; password?: string };
-      if (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0) {
-        res.status(403).json({ error: 'সার্ভারে পাসকোড পূর্বেই নির্ধারিত রয়েছে। অনুগ্রহ করে সাইন-ইন করুন।' });
-        return;
-      }
-      if (!email || email.trim().toLowerCase() !== SUPERADMIN_EMAIL) {
-        res.status(400).json({ error: 'অনুমোদিত প্রধান এডমিন ইমেইল সঠিক নয়।' });
-        return;
-      }
-      if (!password || password.length < 6) {
-        res.status(400).json({ error: 'কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন।' });
+    '/api/auth/change-password',
+    requireAuth(),
+    wrap(async (req: AuthedRequest, res) => {
+      const { currentPassword, newPassword } = req.body as {
+        currentPassword?: string;
+        newPassword?: string;
+      };
+      if (!currentPassword || !newPassword || newPassword.length < 6) {
+        res.status(400).json({ error: 'বর্তমান পাসওয়ার্ড এবং কমপক্ষে ৬ অক্ষরের নতুন পাসওয়ার্ড দিন।' });
         return;
       }
 
-      const superUser = await dbGet<{
-        id: number;
-        email: string;
-        username: string;
-        role: string;
-        full_name: string;
-        password_hash: string | null;
-        photo_url: string;
-        phone: string;
-      }>('SELECT id, email, username, role, full_name, password_hash, photo_url, phone FROM users WHERE LOWER(email) = LOWER(?)', [
-        SUPERADMIN_EMAIL,
+      const dbUser = await dbGet<{ id: number; password_hash: string | null }>(
+        'SELECT id, password_hash FROM users WHERE id = ?',
+        [req.auth!.userId]
+      );
+      if (!dbUser) {
+        res.status(404).json({ error: 'ব্যবহারকারী পাওয়া যায়নি।' });
+        return;
+      }
+
+      const validCurrent = dbUser.password_hash ? verifyPassword(currentPassword, dbUser.password_hash) : false;
+      if (!validCurrent) {
+        res.status(401).json({ error: 'বর্তমান পাসওয়ার্ড সঠিক নয়।' });
+        return;
+      }
+
+      await dbRun('UPDATE users SET password_hash = ? WHERE id = ?', [
+        hashPassword(newPassword),
+        dbUser.id,
       ]);
 
-      if (superUser && superUser.password_hash) {
-        res.status(409).json({ error: 'পাসওয়ার্ড ইতিমধ্যেই সেট করা হয়েছে। অনুগ্রহ করে সাইন-ইন করুন।' });
-        return;
-      }
-
-      const hashed = hashPassword(password);
-      let userId: number;
-      if (superUser) {
-        await dbRun('UPDATE users SET password_hash = ? WHERE id = ?', [hashed, superUser.id]);
-        userId = Number(superUser.id);
-      } else {
-        userId = await dbInsert(
-          `INSERT INTO users (email, username, phone, password_hash, full_name, role, is_active)
-           VALUES (?, 'burhanuddinrony', '01700000000', ?, 'বোরহান উদ্দিন রনি (প্রধান এডমিন)', 'superadmin', 1)`,
-          [SUPERADMIN_EMAIL, hashed]
-        );
-      }
-
       await logAudit({
-        actorEmail: SUPERADMIN_EMAIL,
-        actorName: 'বোরহান উদ্দিন রনি',
-        actorRole: 'superadmin',
-        action: 'CLAIM_ADMIN_SETUP',
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'CHANGE_PASSWORD',
         entityType: 'user',
-        entityId: String(userId),
-        details: 'প্রাথমিক এডমিন অ্যাকাউন্ট পাসওয়ার্ড সেটআপ সম্পন্ন করেছেন।',
+        entityId: String(dbUser.id),
+        details: `${req.auth!.fullName} নিজের পাসওয়ার্ড পরিবর্তন করেছেন।`,
       });
 
-      const fullName = superUser?.full_name || 'বোরহান উদ্দিন রনি (প্রধান এডমিন)';
-      const token = signToken({
-        userId,
-        email: SUPERADMIN_EMAIL,
-        username: 'burhanuddinrony',
-        role: 'superadmin',
-        fullName,
-      });
-
-      res.json({
-        token,
-        user: {
-          id: userId,
-          email: SUPERADMIN_EMAIL,
-          username: 'burhanuddinrony',
-          role: 'superadmin',
-          fullName,
-          photoUrl: superUser?.photo_url || '',
-          phone: superUser?.phone || '',
-        },
-      });
+      res.json({ ok: true, message: 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে।' });
     })
   );
 
@@ -1044,7 +1009,53 @@ export function createApiApp(): express.Express {
         pdfReportedDue: seedMeta?.pdfReportedDue ?? 2549500,
       };
 
-      res.json({ summary: { ...summary, ...forecast }, recentInstallments, pendingRequests, monthlySeries });
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const sevenDaysAgoIso = addDays(todayIso, -7);
+      const thisMonthPrefix = todayIso.slice(0, 7);
+
+      const rawPeriod = await dbGet<Record<string, string | number>>(
+        `SELECT
+          (SELECT COALESCE(SUM(amount), 0) FROM installments WHERE substr(paid_at, 1, 10) = ?) as "todayCollected",
+          (SELECT COALESCE(SUM(amount), 0) FROM installments WHERE substr(paid_at, 1, 10) >= ?) as "last7DaysCollected",
+          (SELECT COALESCE(SUM(amount), 0) FROM installments WHERE substr(paid_at, 1, 7) = ?) as "thisMonthCollected",
+          (SELECT COALESCE(SUM(principal_amount), 0) FROM loans WHERE substr(start_date, 1, 10) = ?) as "todayDisbursed",
+          (SELECT COALESCE(SUM(principal_amount), 0) FROM loans WHERE substr(start_date, 1, 10) >= ?) as "last7DaysDisbursed",
+          (SELECT COALESCE(SUM(principal_amount), 0) FROM loans WHERE substr(start_date, 1, 7) = ?) as "thisMonthDisbursed"`,
+        [todayIso, sevenDaysAgoIso, thisMonthPrefix, todayIso, sevenDaysAgoIso, thisMonthPrefix]
+      );
+
+      const collectorRows = await dbAll<{
+        collected_by: string;
+        installment_count: string | number;
+        total_collected: string | number;
+      }>(
+        `SELECT collected_by, COUNT(*) as installment_count, COALESCE(SUM(amount), 0) as total_collected
+         FROM installments
+         GROUP BY collected_by
+         ORDER BY total_collected DESC
+         LIMIT 8`
+      );
+
+      res.json({
+        summary: {
+          ...summary,
+          ...forecast,
+          todayCollected: Number(rawPeriod?.todayCollected || 0),
+          last7DaysCollected: Number(rawPeriod?.last7DaysCollected || 0),
+          thisMonthCollected: Number(rawPeriod?.thisMonthCollected || 0),
+          todayDisbursed: Number(rawPeriod?.todayDisbursed || 0),
+          last7DaysDisbursed: Number(rawPeriod?.last7DaysDisbursed || 0),
+          thisMonthDisbursed: Number(rawPeriod?.thisMonthDisbursed || 0),
+        },
+        collectorStats: collectorRows.map((c) => ({
+          collector: c.collected_by,
+          installmentCount: Number(c.installment_count || 0),
+          totalCollected: Number(c.total_collected || 0),
+        })),
+        recentInstallments,
+        pendingRequests,
+        monthlySeries,
+      });
     })
   );
 
@@ -1904,32 +1915,51 @@ export function createApiApp(): express.Express {
     })
   );
 
-  // Audit Logs
+  // Audit Logs (Superadmin entries strictly hidden from Admin/Staff/Viewer)
   app.get(
     '/api/admin/audit-logs',
     requireAuth(['superadmin', 'admin', 'staff', 'viewer']),
-    wrap(async (req, res) => {
+    wrap(async (req: AuthedRequest, res) => {
       const limit = Math.min(200, Number(req.query.limit || 80));
-      const logs = await dbAll('SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?', [limit]);
+      const isSuper = req.auth!.role === 'superadmin';
+      const logs = isSuper
+        ? await dbAll('SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?', [limit])
+        : await dbAll(
+            `SELECT * FROM audit_logs
+             WHERE LOWER(COALESCE(actor_role, '')) != 'superadmin'
+               AND LOWER(COALESCE(actor_email, '')) != LOWER(?)
+             ORDER BY id DESC LIMIT ?`,
+            [SUPERADMIN_EMAIL, limit]
+          );
       res.json(logs);
     })
   );
 
-  // Manage Team Users & Role Permissions
+  // Manage Team Users & Role Permissions (Admins can create/edit/delete non-superadmin users; superadmin is invisible to admins)
   app.get(
     '/api/admin/users',
-    requireAuth(['superadmin']),
-    wrap(async (_req, res) => {
-      const users = await dbAll(
-        'SELECT id, email, username, phone, full_name, role, photo_url, permissions_json, is_active, created_at FROM users ORDER BY id ASC'
-      );
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const isSuper = req.auth!.role === 'superadmin';
+      const users = isSuper
+        ? await dbAll(
+            'SELECT id, email, username, phone, full_name, role, photo_url, permissions_json, is_active, created_at FROM users ORDER BY id ASC'
+          )
+        : await dbAll(
+            `SELECT id, email, username, phone, full_name, role, photo_url, permissions_json, is_active, created_at
+             FROM users
+             WHERE LOWER(COALESCE(role, '')) != 'superadmin'
+               AND LOWER(COALESCE(email, '')) != LOWER(?)
+             ORDER BY id ASC`,
+            [SUPERADMIN_EMAIL]
+          );
       res.json(users);
     })
   );
 
   app.post(
     '/api/admin/users',
-    requireAuth(['superadmin']),
+    requireAuth(['superadmin', 'admin']),
     wrap(async (req: AuthedRequest, res) => {
       const { fullName, email, username, phone, password, role, permissions } = req.body as {
         fullName: string;
@@ -1946,6 +1976,12 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      const requestedRole = role || 'staff';
+      if (req.auth!.role !== 'superadmin' && requestedRole === 'superadmin') {
+        res.status(403).json({ error: 'এই রোল নির্ধারণের অনুমতি নেই।' });
+        return;
+      }
+
       const hashed = hashPassword(password);
       try {
         const userId = await dbInsert(
@@ -1957,7 +1993,7 @@ export function createApiApp(): express.Express {
             phone?.trim() || null,
             hashed,
             fullName.trim(),
-            role || 'staff',
+            requestedRole,
             JSON.stringify(permissions || {}),
           ]
         );
@@ -1969,7 +2005,7 @@ export function createApiApp(): express.Express {
           action: 'CREATE_USER',
           entityType: 'user',
           entityId: String(userId),
-          details: `নতুন ${role} অ্যাকাউন্ট (${fullName.trim()} / ${email || username}) তৈরি করা হয়েছে।`,
+          details: `নতুন ${requestedRole} অ্যাকাউন্ট (${fullName.trim()} / ${email || username}) তৈরি করা হয়েছে।`,
         });
 
         res.status(201).json({ id: userId });
@@ -1981,7 +2017,7 @@ export function createApiApp(): express.Express {
 
   app.patch(
     '/api/admin/users/:id',
-    requireAuth(['superadmin']),
+    requireAuth(['superadmin', 'admin']),
     wrap(async (req: AuthedRequest, res) => {
       const targetId = Number(req.params.id);
       const { role, isActive, permissions } = req.body as {
@@ -2003,8 +2039,19 @@ export function createApiApp(): express.Express {
         res.status(404).json({ error: 'ইউজার পাওয়া যায়নি।' });
         return;
       }
+      if (
+        (target.role === 'superadmin' || target.email?.toLowerCase() === SUPERADMIN_EMAIL) &&
+        req.auth!.role !== 'superadmin'
+      ) {
+        res.status(404).json({ error: 'ইউজার পাওয়া যায়নি।' });
+        return;
+      }
+      if (role === 'superadmin' && req.auth!.role !== 'superadmin') {
+        res.status(403).json({ error: 'এই রোল নির্ধারণের অনুমতি নেই।' });
+        return;
+      }
       if (target.email?.toLowerCase() === SUPERADMIN_EMAIL && ((role && role !== 'superadmin') || isActive === 0)) {
-        res.status(400).json({ error: 'প্রধান এডমিন অ্যাকাউন্ট নিষ্ক্রিয় বা রোল পরিবর্তন করা যাবে না।' });
+        res.status(400).json({ error: 'মূল অ্যাকাউন্টের রোল বা সক্রিয় অবস্থা পরিবর্তন করা যাবে না।' });
         return;
       }
 
@@ -2023,6 +2070,53 @@ export function createApiApp(): express.Express {
         entityType: 'user',
         entityId: String(targetId),
         details: `${target.full_name} এর এক্সেস রোল (${target.role} → ${role || target.role}) ও স্ট্যাটাস হালনাগাদ করা হয়েছে।`,
+      });
+
+      res.json({ ok: true });
+    })
+  );
+
+  app.delete(
+    '/api/admin/users/:id',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const targetId = Number(req.params.id);
+      if (targetId === req.auth!.userId) {
+        res.status(400).json({ error: 'নিজের চলমান অ্যাকাউন্ট মুছে ফেলা যাবে না।' });
+        return;
+      }
+
+      const target = await dbGet<{
+        id: number;
+        email: string | null;
+        full_name: string;
+        role: string;
+      }>('SELECT id, email, full_name, role FROM users WHERE id = ?', [targetId]);
+
+      if (!target) {
+        res.status(404).json({ error: 'ইউজার পাওয়া যায়নি।' });
+        return;
+      }
+      if (target.role === 'superadmin' || target.email?.toLowerCase() === SUPERADMIN_EMAIL) {
+        if (req.auth!.role !== 'superadmin') {
+          res.status(404).json({ error: 'ইউজার পাওয়া যায়নি।' });
+        } else {
+          res.status(400).json({ error: 'সিস্টেমের মূল অ্যাকাউন্ট মুছে ফেলা যাবে না।' });
+        }
+        return;
+      }
+
+      await dbRun('UPDATE investors SET user_id = NULL WHERE user_id = ?', [targetId]);
+      await dbRun('DELETE FROM users WHERE id = ?', [targetId]);
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'DELETE_USER',
+        entityType: 'user',
+        entityId: String(targetId),
+        details: `${target.full_name} (${target.email || target.role}) এর এক্সেস বাদ দেওয়া হয়েছে।`,
       });
 
       res.json({ ok: true });

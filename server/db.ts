@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { Pool } from 'pg';
 import { DEFAULT_SITE_CONTENT } from './siteContent.ts';
 
-const POSTGRES_CONN =
+const RAW_POSTGRES_CONN =
   process.env.DATABASE_URL ||
   process.env.POSTGRES_URL ||
   process.env.POSTGRES_PRISMA_URL ||
@@ -16,7 +16,9 @@ const POSTGRES_CONN =
   process.env.STORAGE_POSTGRES_URL ||
   '';
 
-export const IS_POSTGRES = Boolean(POSTGRES_CONN && POSTGRES_CONN.trim().length > 0);
+const POSTGRES_CONN = RAW_POSTGRES_CONN.trim().replace(/^["']|["']$/g, '');
+
+export const IS_POSTGRES = Boolean(POSTGRES_CONN && POSTGRES_CONN.length > 0);
 export const IS_VERCEL = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
 
 function resolveSqlitePath(): string {
@@ -472,22 +474,50 @@ async function initPostgresSchemaAndSeed(): Promise<void> {
     );
   }
 
-  const existingSuper = await dbGet<{ id: number }>('SELECT id FROM users WHERE LOWER(email) = LOWER(?)', [
-    'burhanuddinrony@gmail.com',
-  ]);
+  const defaultSuperPass = hashPassword(process.env.ADMIN_PASSCODE?.trim() || 'Surjodoy#Admin99');
+  const existingSuper = await dbGet<{ id: number; password_hash: string | null }>(
+    'SELECT id, password_hash FROM users WHERE LOWER(email) = LOWER(?)',
+    ['burhanuddinrony@gmail.com']
+  );
   if (!existingSuper) {
     await dbRun(
       `INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
-       VALUES (?, ?, ?, NULL, ?, 'superadmin', ?, ?, 1)`,
+       VALUES (?, ?, ?, ?, ?, 'superadmin', ?, ?, 1)`,
       [
         'burhanuddinrony@gmail.com',
         'burhanuddinrony',
         '01700000000',
-        'বোরহান উদ্দিন রনি (প্রধান এডমিন)',
+        defaultSuperPass,
+        'বোরহান উদ্দিন রনি',
         '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
         JSON.stringify({ all: true, sqlConsole: true, manageRoles: true, approvePayments: true, editLoans: true, exportReports: true }),
       ]
     );
+  } else if (!existingSuper.password_hash) {
+    await dbRun('UPDATE users SET password_hash = ? WHERE id = ?', [defaultSuperPass, existingSuper.id]);
+  }
+
+  const defaultRommanPass = hashPassword(process.env.DEFAULT_ADMIN_PASSCODE?.trim() || 'Surjodoy@2026');
+  const existingRomman = await dbGet<{ id: number; password_hash: string | null }>(
+    'SELECT id, password_hash FROM users WHERE LOWER(email) = LOWER(?)',
+    ['rommankhan94@gmail.com']
+  );
+  if (!existingRomman) {
+    await dbRun(
+      `INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
+       VALUES (?, ?, ?, ?, ?, 'admin', ?, ?, 1)`,
+      [
+        'rommankhan94@gmail.com',
+        'rommankhan94',
+        '01710000094',
+        defaultRommanPass,
+        'রোমান খান',
+        '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
+        JSON.stringify({ collectInstallments: true, addMembers: true, approvePayments: true, viewReports: true, manageUsers: true, cms: true }),
+      ]
+    );
+  } else if (!existingRomman.password_hash) {
+    await dbRun('UPDATE users SET password_hash = ? WHERE id = ?', [defaultRommanPass, existingRomman.id]);
   }
 
   const hasLoan = await dbGet<{ id: number }>("SELECT id FROM loans WHERE loan_code = 'J1/25'");
@@ -503,7 +533,9 @@ async function initPostgresSchemaAndSeed(): Promise<void> {
     await client.query(`
       TRUNCATE TABLE installments, payment_requests, loans, members, investor_transactions, investors, other_ledger RESTART IDENTITY CASCADE
     `);
-    await client.query("DELETE FROM users WHERE LOWER(COALESCE(email, '')) != 'burhanuddinrony@gmail.com'");
+    await client.query(
+      "DELETE FROM users WHERE LOWER(COALESCE(email, '')) NOT IN ('burhanuddinrony@gmail.com', 'rommankhan94@gmail.com')"
+    );
 
     await client.query(
       `INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
@@ -894,22 +926,48 @@ function initSqliteSchemaAndSeed(): void {
   ensureSqliteColumn(db, 'investors', 'initial_capital', 'REAL NOT NULL DEFAULT 0');
   ensureSqliteColumn(db, 'investors', 'monthly_savings', 'REAL NOT NULL DEFAULT 0');
 
+  const defaultSuperPass = hashPassword(process.env.ADMIN_PASSCODE?.trim() || 'Surjodoy#Admin99');
   const existingSuper = db
-    .prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)')
-    .get('burhanuddinrony@gmail.com') as { id: number } | undefined;
+    .prepare('SELECT id, password_hash FROM users WHERE LOWER(email) = LOWER(?)')
+    .get('burhanuddinrony@gmail.com') as { id: number; password_hash: string | null } | undefined;
 
   if (!existingSuper) {
     db.prepare(`
       INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
-      VALUES (?, ?, ?, NULL, ?, 'superadmin', ?, ?, 1)
+      VALUES (?, ?, ?, ?, ?, 'superadmin', ?, ?, 1)
     `).run(
       'burhanuddinrony@gmail.com',
       'burhanuddinrony',
       '01700000000',
-      'বোরহান উদ্দিন রনি (প্রধান এডমিন)',
+      defaultSuperPass,
+      'বোরহান উদ্দিন রনি',
       '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
       JSON.stringify({ all: true, sqlConsole: true, manageRoles: true, approvePayments: true, editLoans: true, exportReports: true })
     );
+  } else if (!existingSuper.password_hash) {
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(defaultSuperPass, existingSuper.id);
+  }
+
+  const defaultRommanPass = hashPassword(process.env.DEFAULT_ADMIN_PASSCODE?.trim() || 'Surjodoy@2026');
+  const existingRomman = db
+    .prepare('SELECT id, password_hash FROM users WHERE LOWER(email) = LOWER(?)')
+    .get('rommankhan94@gmail.com') as { id: number; password_hash: string | null } | undefined;
+
+  if (!existingRomman) {
+    db.prepare(`
+      INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
+      VALUES (?, ?, ?, ?, ?, 'admin', ?, ?, 1)
+    `).run(
+      'rommankhan94@gmail.com',
+      'rommankhan94',
+      '01710000094',
+      defaultRommanPass,
+      'রোমান খান',
+      '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
+      JSON.stringify({ collectInstallments: true, addMembers: true, approvePayments: true, viewReports: true, manageUsers: true, cms: true })
+    );
+  } else if (!existingRomman.password_hash) {
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(defaultRommanPass, existingRomman.id);
   }
 
   const hasRealPdfLoan = db.prepare("SELECT id FROM loans WHERE loan_code = 'J1/25'").get();
@@ -929,7 +987,7 @@ function initSqliteSchemaAndSeed(): void {
       DELETE FROM investor_transactions;
       DELETE FROM investors;
       DELETE FROM other_ledger;
-      DELETE FROM users WHERE LOWER(COALESCE(email, '')) != 'burhanuddinrony@gmail.com';
+      DELETE FROM users WHERE LOWER(COALESCE(email, '')) NOT IN ('burhanuddinrony@gmail.com', 'rommankhan94@gmail.com');
     `);
 
     db.prepare(`

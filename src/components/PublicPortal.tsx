@@ -30,6 +30,7 @@ import {
   SiteContent,
 } from '../types';
 import { AvatarImg } from './AvatarImg';
+import { BanglaQrCard } from './BanglaQrCard';
 import { PaidDueSeal } from './OfficialSeal';
 import { PrintModal, PrintableReceiptData } from './PrintModal';
 
@@ -86,7 +87,7 @@ export function PublicPortal({
 
   // Payment Gateway Modal
   const [payLoan, setPayLoan] = useState<LoanRecord | null>(null);
-  const [payMethod, setPayMethod] = useState<'bkash' | 'nagad' | 'rocket' | 'bank'>('bkash');
+  const [payMethod, setPayMethod] = useState<'bkash' | 'nagad' | 'rocket' | 'bank' | 'bangla_qr'>('bkash');
   const [payAmount, setPayAmount] = useState('');
   const [paySenderPhone, setPaySenderPhone] = useState('');
   const [payTrxId, setPayTrxId] = useState('');
@@ -416,7 +417,7 @@ export function PublicPortal({
     <div className="min-h-screen bg-white text-slate-900 flex flex-col">
       {/* 3-Zone Institutional Top Navigation Bar (Zero Admin/Staff Login Buttons on Front Page) */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-8">
           <a
             href="/"
             onClick={(e) => {
@@ -424,7 +425,7 @@ export function PublicPortal({
               setTrackData(null);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-[#0B5D38] whitespace-nowrap shrink-0"
+            className="flex items-center gap-2 text-base sm:text-lg font-bold tracking-tight text-[#0B5D38] whitespace-nowrap shrink-0"
           >
             <img
               src="/assets/aistudio/app-icon-favicon_77865b28.svg"
@@ -452,14 +453,14 @@ export function PublicPortal({
             </a>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {authUser ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 {['superadmin', 'admin', 'staff', 'viewer'].includes(authUser.role) && (
                   <button
                     type="button"
                     onClick={onNavigateAdmin}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    className="px-3 sm:px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0"
                   >
                     প্যানেলে ফিরুন
                   </button>
@@ -468,7 +469,7 @@ export function PublicPortal({
                   <button
                     type="button"
                     onClick={onNavigateInvestor}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    className="px-3 sm:px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0"
                   >
                     বিনিয়োগ পোর্টাল
                   </button>
@@ -477,16 +478,17 @@ export function PublicPortal({
                   <button
                     type="button"
                     onClick={onNavigateMember}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0"
                   >
                     <UserCheck className="w-3.5 h-3.5" />
-                    আমার প্রোফাইল (A–Z)
+                    <span className="hidden sm:inline">আমার প্রোফাইল (A–Z)</span>
+                    <span className="sm:hidden">প্রোফাইল</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={onLogout}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
                   লগআউট
                 </button>
@@ -732,8 +734,13 @@ export function PublicPortal({
                       </div>
                       <h2 className="text-xl font-bold text-slate-900 mt-0.5">{activeLedger.member.name}</h2>
                       <div className="text-xs text-slate-600 mt-0.5">
-                        {activeLedger.member.occupation || 'ব্যবসা'} — {activeLedger.member.address || 'ঢাকা'}
+                        {activeLedger.member.occupation || 'ব্যবসা'} — {activeLedger.member.address || 'বন্দর, নারায়ণগঞ্জ-১৪০০'}
                       </div>
+                      {!activeLedger.member.photo_url && (
+                        <div className="text-[11px] text-amber-700 mt-0.5">
+                          প্রোফাইল ছবি যুক্ত নেই {memberDash ? '— নিচ থেকে আপলোড করুন' : '— লগইন করে আপলোড করতে পারবেন'}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1346,9 +1353,9 @@ export function PublicPortal({
 
       {/* Online Payment Gateway Modal */}
       {payLoan && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md overflow-hidden shadow-xl">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">অনলাইন কিস্তি পেমেন্ট গেটওয়ে</h3>
                 <p className="text-xs text-slate-500">ঋণ কোড: {payLoan.loan_code}</p>
@@ -1362,7 +1369,7 @@ export function PublicPortal({
               </button>
             </div>
 
-            <form onSubmit={handlePaymentSubmit} className="p-5 space-y-4 text-sm">
+            <form onSubmit={handlePaymentSubmit} className="p-5 space-y-4 text-sm overflow-y-auto">
               {paySuccessMsg ? (
                 <div className="space-y-4">
                   <div className="p-4 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
@@ -1380,20 +1387,21 @@ export function PublicPortal({
                 <>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1.5">পেমেন্ট মাধ্যম নির্বাচন করুন</label>
-                    <div className="grid grid-cols-4 gap-2">
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                       {(
                         [
                           { id: 'bkash', label: 'বিকাশ' },
                           { id: 'nagad', label: 'নগদ' },
                           { id: 'rocket', label: 'রকেট' },
                           { id: 'bank', label: 'ব্যাংক' },
+                          { id: 'bangla_qr', label: 'বাংলা QR' },
                         ] as const
                       ).map((m) => (
                         <button
                           key={m.id}
                           type="button"
                           onClick={() => setPayMethod(m.id)}
-                          className={`py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                          className={`py-2 px-1 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors ${
                             payMethod === m.id
                               ? 'bg-[#0B5D38] text-white border-[#0B5D38]'
                               : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -1405,12 +1413,27 @@ export function PublicPortal({
                     </div>
                   </div>
 
-                  <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-xs text-orange-900">
-                    {payMethod === 'bkash' && `বিকাশ মার্চেন্ট / সেন্ড মানি নম্বর: ${siteContent.contact.bkashMerchant} (সূর্যোদয়)`}
-                    {payMethod === 'nagad' && `নগদ মার্চেন্ট / সেন্ড মানি নম্বর: ${siteContent.contact.nagadMerchant} (সূর্যোদয়)`}
-                    {payMethod === 'rocket' && `রকেট অ্যাকাউন্ট নম্বর: ${siteContent.contact.phone}-5`}
-                    {payMethod === 'bank' && 'সোনালী ব্যাংক · হিসাব নং: 4401201029384 (সূর্যোদয় প্রকল্প)'}
-                  </div>
+                  {payMethod === 'bangla_qr' ? (
+                    <BanglaQrCard
+                      merchantId={siteContent.contact.banglaQrMerchant || 'SURJODOY-BD-1400'}
+                      customQrImageUrl={siteContent.contact.banglaQrImageUrl}
+                      amount={Number(payAmount) || undefined}
+                      memberNo={activeLedger?.member.member_no}
+                      loanCode={payLoan.loan_code}
+                    />
+                  ) : (
+                    <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-xs text-orange-900">
+                      {payMethod === 'bkash' &&
+                        `বিকাশ মার্চেন্ট / সেন্ড মানি নম্বর: ${siteContent.contact.bkashMerchant} (সূর্যোদয়)`}
+                      {payMethod === 'nagad' &&
+                        `নগদ মার্চেন্ট / সেন্ড মানি নম্বর: ${siteContent.contact.nagadMerchant} (সূর্যোদয়)`}
+                      {payMethod === 'rocket' &&
+                        `রকেট অ্যাকাউন্ট নম্বর: ${siteContent.contact.rocketMerchant || `${siteContent.contact.phone}-5`}`}
+                      {payMethod === 'bank' &&
+                        (siteContent.contact.bankDetails ||
+                          'সোনালী ব্যাংক · হিসাব নং: 4401201029384 (সূর্যোদয় প্রকল্প)')}
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-2 gap-3">
                     <div>

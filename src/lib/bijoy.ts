@@ -228,17 +228,38 @@ const BIJOY_CHAR_MAP: Array<[string, string]> = [
 
 export function isLikelyBijoyText(input: string): boolean {
   if (!input) return false;
-  // Contains SutonnyMJ signature characters and little or no Unicode Bangla
+  // Contains SutonnyMJ signature characters or common Bijoy month/word tokens without Unicode Bangla
+  if (/\b(Rvbyqvwi|Rvby\s*26|Ryb|RyjvB|AvjAvwgb|Avwgi|Avey|kwid|kvn|KvPcyi|KvPucyi|Avwg|evsjv|Kz`ª|wK¯—|KwgwU|myh©‡`q)\b/.test(input)) {
+    return true;
+  }
   const hasUnicodeBangla = /[\u0980-\u09FF]/.test(input);
   if (hasUnicodeBangla) return false;
   return /[†‡‰Š‹Œ•–—™š›œŸ¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ]/.test(
     input
-  ) || /\b(Avwg|evsjv|Kz`ª|wK¯—|KwgwU|myh©‡`q)\b/.test(input);
+  );
 }
 
 export function convertBijoyToUnicode(input: string): string {
   if (!input) return '';
-  let text = input;
+  let text = input
+    .replace(/Rvbyqvwi/g, 'জানুয়ারি')
+    .replace(/Rvby\s*26/g, 'জানু ২৬')
+    .replace(/\bRyb\b/g, 'জুন')
+    .replace(/\bRyjvB\b/g, 'জুলাই')
+    .replace(/Avey\s+mvC`/g, 'আবু সাঈদ')
+    .replace(/\bAvey\b/g, 'আবু')
+    .replace(/AvjAvwgb/g, 'আলআমিন')
+    .replace(/Avwgi/g, 'আমির')
+    .replace(/\bkwid\b/g, 'শরিফ')
+    .replace(/kvn\s+Rvjvj/g, 'শাহ জালাল')
+    .replace(/370\s+Kwc\s+eB/g, '৩৭০ কপি বই')
+    .replace(/KvPucyi/g, 'কাঁচপুর')
+    .replace(/KvPcyi/g, 'কাঁচপুর');
+
+  // If the entire string is already clean Unicode Bangla after known fixes, avoid altering numbers like "20K"
+  if (/[\u0980-\u09FF]/.test(text) && !/[†‡‰Š‹Œ•–—™š›œŸ¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶¸¹º»¼½¾¿À-ÿ`]/.test(text)) {
+    return text;
+  }
 
   // Common Bijoy multi-character ligatures first
   const multiMap: Array<[string, string]> = [
@@ -271,12 +292,12 @@ export function convertBijoyToUnicode(input: string): string {
     out += singleLookup.get(ch) ?? ch;
   }
 
-  // Reorder pre-base vowel signs (ি, ে, ৈ) that appear before consonants in Bijoy
-  out = out.replace(/([িেৈ])([ক-হড়ঢ়য়ৎ])/g, '$2$1');
-  // Reorder ে + consonant + া => consonant + ো
-  out = out.replace(/ে([ক-হড়ঢ়য়])া/g, '$1ো');
-  // Reorder ে + consonant + ৗ => consonant + ৌ
-  out = out.replace(/ে([ক-হড়ঢ়য়])ৗ/g, '$1ৌ');
+  // Reorder pre-base vowel signs (ি, ে, ৈ) that appear before conjuncts or consonants in Bijoy
+  out = out.replace(/([িেৈ])([ক-হড়ঢ়য়ৎ](?:্[ক-হড়ঢ়য়ৎ])*)/g, '$2$1');
+  // Reorder ে + consonant(+conjunct) + া => consonant + ো
+  out = out.replace(/ে([ক-হড়ঢ়য়](?:্[ক-হড়ঢ়য়])*)া/g, '$1ো');
+  // Reorder ে + consonant(+conjunct) + ৗ => consonant + ৌ
+  out = out.replace(/ে([ক-হড়ঢ়য়](?:্[ক-হড়ঢ়য়])*)ৗ/g, '$1ৌ');
 
   return out;
 }

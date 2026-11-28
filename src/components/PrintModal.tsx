@@ -21,12 +21,22 @@ export interface PrintableReceiptData {
   allInstallments?: InstallmentRecord[];
 }
 
-export function PrintModal({ data, onClose }: { data: PrintableReceiptData; onClose: () => void }) {
+export function PrintModal({
+  data,
+  onClose,
+  allowSealToggle = false,
+}: {
+  data: PrintableReceiptData;
+  onClose: () => void;
+  allowSealToggle?: boolean;
+}) {
   const [mode, setMode] = useState<'thermal' | 'a4' | 'passbook'>(
     data.installment ? 'thermal' : data.allLoans && data.allLoans.length > 1 ? 'passbook' : 'a4'
   );
-  const [showAutoSeal, setShowAutoSeal] = useState(true);
-  const [showPaidDueSeal, setShowPaidDueSeal] = useState(true);
+  const [autoSealToggle, setAutoSealToggle] = useState(true);
+  const [paidDueSealToggle, setPaidDueSealToggle] = useState(true);
+  const showAutoSeal = allowSealToggle ? autoSealToggle : true;
+  const showPaidDueSeal = allowSealToggle ? paidDueSealToggle : true;
 
   const trackUrl = `${window.location.origin}/?track=${encodeURIComponent(data.member.member_no)}`;
   const remaining = data.loan ? Math.max(0, data.loan.total_payable - data.loan.paid_amount) : 0;
@@ -102,26 +112,28 @@ export function PrintModal({ data, onClose }: { data: PrintableReceiptData; onCl
               </button>
             </div>
 
-            <div className="flex items-center gap-3 text-xs text-slate-700">
-              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={showAutoSeal}
-                  onChange={(e) => setShowAutoSeal(e.target.checked)}
-                  className="rounded border-slate-300 text-[#0B5D38]"
-                />
-                <span>সূর্যোদয় অটো সীল</span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={showPaidDueSeal}
-                  onChange={(e) => setShowPaidDueSeal(e.target.checked)}
-                  className="rounded border-slate-300 text-[#0B5D38]"
-                />
-                <span>পেইড / ডিউ সীল</span>
-              </label>
-            </div>
+            {allowSealToggle && (
+              <div className="flex items-center gap-3 text-xs text-slate-700">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoSealToggle}
+                    onChange={(e) => setAutoSealToggle(e.target.checked)}
+                    className="rounded border-slate-300 text-[#0B5D38]"
+                  />
+                  <span>সূর্যোদয় অটো সীল</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={paidDueSealToggle}
+                    onChange={(e) => setPaidDueSealToggle(e.target.checked)}
+                    className="rounded border-slate-300 text-[#0B5D38]"
+                  />
+                  <span>পেইড / ডিউ সীল</span>
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -153,11 +165,11 @@ export function PrintModal({ data, onClose }: { data: PrintableReceiptData; onCl
         </div>
 
         {/* Printable Canvas */}
-        <div className="p-6 bg-slate-100 max-h-[78vh] overflow-y-auto flex justify-center">
+        <div className="p-3 sm:p-6 bg-slate-100 max-h-[78vh] overflow-auto flex justify-start md:justify-center">
           {mode === 'thermal' ? (
             <div
               id="print-surface"
-              className="print-thermal w-[310px] bg-white text-black p-5 border border-slate-300 font-sans text-xs leading-relaxed"
+              className="print-thermal w-[310px] shrink-0 mx-auto bg-white text-black p-5 border border-slate-300 font-sans text-xs leading-relaxed"
             >
               <div className="text-center border-b border-dashed border-black pb-3 mb-3">
                 <img
@@ -166,7 +178,7 @@ export function PrintModal({ data, onClose }: { data: PrintableReceiptData; onCl
                   className="h-16 mx-auto mb-1.5 object-contain"
                 />
                 <div className="text-[11px] font-medium">নতুন দিনের স্বপ্ন, আপনার পাশে আমরা</div>
-                <div className="text-[10px] text-slate-700">বন্দর, নারায়ণগঞ্জ-১৪১০</div>
+                <div className="text-[10px] text-slate-700">বন্দর, নারায়ণগঞ্জ-১৪০০</div>
                 <div className="text-[10px] font-semibold mt-1">কিস্তি আদায়ের রসিদ</div>
               </div>
 
@@ -281,7 +293,7 @@ export function PrintModal({ data, onClose }: { data: PrintableReceiptData; onCl
                     alt="সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প"
                     className="h-12 object-contain mb-2"
                   />
-                  <p className="text-xs text-slate-600">নতুন দিনের স্বপ্ন, আপনার পাশে আমরা · বন্দর, নারায়ণগঞ্জ-১৪১০</p>
+                  <p className="text-xs text-slate-600">নতুন দিনের স্বপ্ন, আপনার পাশে আমরা · বন্দর, নারায়ণগঞ্জ-১৪০০</p>
                 </div>
                 <div className="flex items-start gap-4">
                   {showPaidDueSeal && data.loan && (
@@ -417,7 +429,7 @@ export function PrintModal({ data, onClose }: { data: PrintableReceiptData; onCl
                     alt="সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প"
                     className="h-12 object-contain mb-1.5"
                   />
-                  <div className="text-xs text-slate-600">গ্রাহক পূর্ণাঙ্গ প্রোফাইল ও ঋণ পাসবুক · বন্দর, নারায়ণগঞ্জ</div>
+                  <div className="text-xs text-slate-600">গ্রাহক পূর্ণাঙ্গ প্রোফাইল ও ঋণ পাসবুক · বন্দর, নারায়ণগঞ্জ-১৪০০</div>
                 </div>
                 <div className="flex items-center gap-3">
                   {showPaidDueSeal && (

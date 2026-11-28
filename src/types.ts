@@ -39,7 +39,7 @@ export interface InstallmentRecord {
   installment_no: number;
   amount: number;
   paid_at: string;
-  payment_method: 'cash' | 'bkash' | 'nagad' | 'rocket' | 'bank';
+  payment_method: 'cash' | 'bkash' | 'nagad' | 'rocket' | 'bank' | 'bangla_qr';
   trx_id: string;
   collected_by: string;
   receipt_no: string;
@@ -90,7 +90,7 @@ export interface PaymentRequestRecord {
 export interface InvestorTransaction {
   id: number;
   investor_id: number;
-  tx_type: 'deposit' | 'profit' | 'withdrawal';
+  tx_type: 'deposit' | 'savings' | 'profit' | 'withdrawal';
   amount: number;
   note: string;
   tx_date: string;
@@ -130,6 +130,7 @@ export interface OtherLedgerEntry {
 }
 
 export interface FounderSavingRow {
+  id?: number;
   month: string;
   faysal: number;
   noman: number;
@@ -224,5 +225,9 @@ export interface SiteContent {
     hours: string;
     bkashMerchant: string;
     nagadMerchant: string;
+    rocketMerchant?: string;
+    bankDetails?: string;
+    banglaQrMerchant?: string;
+    banglaQrImageUrl?: string;
   };
 }

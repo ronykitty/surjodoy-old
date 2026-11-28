@@ -56,7 +56,7 @@ export function SurjodoyAutoSeal({
           textAnchor="middle"
         >
           <textPath href="#surjodoy-bottom-arc" startOffset="50%">
-            বন্দর · নারায়ণগঞ্জ-১৪১০
+            বন্দর · নারায়ণগঞ্জ-১৪০০
           </textPath>
         </text>
 

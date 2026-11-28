@@ -260,67 +260,67 @@
   "otherIncome": [
     {
       "serial": 1,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "সাহেরা",
       "amount": 300
     },
     {
       "serial": 2,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ আরিফ হোসেন",
       "amount": 200
     },
     {
       "serial": 3,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ হোসেন",
       "amount": 400
     },
     {
       "serial": 4,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ মাসুদ",
       "amount": 300
     },
     {
       "serial": 5,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ রনি",
       "amount": 300
     },
     {
       "serial": 6,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ ইমাম হাসান",
       "amount": 300
     },
     {
       "serial": 7,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ ইসমাইল",
       "amount": 300
     },
     {
       "serial": 8,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ রনি",
       "amount": 300
     },
     {
       "serial": 9,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ আফজাল",
       "amount": 300
     },
     {
       "serial": 10,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মিকাইল",
       "amount": 300
     },
     {
       "serial": 11,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ নাহিদ হোসেন",
       "amount": 300
     },
@@ -458,49 +458,49 @@
     },
     {
       "serial": 34,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "সালেহ আহমেদ",
       "amount": 300
     },
     {
       "serial": 35,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "মোসাঃ মরিয়ম",
       "amount": 300
     },
     {
       "serial": 36,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "আবু সিদ্দিক",
       "amount": 300
     },
     {
       "serial": 37,
-      "month": "RyjvB",
-      "description": "Avey mvC`",
+      "month": "জুলাই",
+      "description": "আবু সাঈদ",
       "amount": 300
     },
     {
       "serial": 38,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "নজরুল ইসলাম",
       "amount": 300
     },
     {
       "serial": 39,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "শাহ আলী",
       "amount": 300
     },
     {
       "serial": 40,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "সাত্তার",
       "amount": 300
     },
     {
       "serial": 41,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "আল আমিন",
       "amount": 200
     },
@@ -519,7 +519,7 @@
     {
       "serial": 44,
       "month": "আগস্ট",
-      "description": "সাইফুল ইসলাম (Avwgi আলী)",
+      "description": "সাইফুল ইসলাম (আমির আলী)",
       "amount": 200
     },
     {
@@ -621,7 +621,7 @@
     {
       "serial": 61,
       "month": "অক্টোবর",
-      "description": "kwid",
+      "description": "শরিফ",
       "amount": 200
     },
     {
@@ -651,7 +651,7 @@
     {
       "serial": 66,
       "month": "নভেম্বর",
-      "description": "kvn Rvjvj",
+      "description": "শাহ জালাল",
       "amount": 300
     },
     {
@@ -710,25 +710,25 @@
     },
     {
       "serial": 76,
-      "month": "Rvby 26",
+      "month": "জানু ২৬",
       "description": "মাসুদ ভাই",
       "amount": 300
     },
     {
       "serial": 77,
-      "month": "Rvby 26",
+      "month": "জানু ২৬",
       "description": "মাসুদ (নদীরপাড়)",
       "amount": 300
     },
     {
       "serial": 78,
-      "month": "Rvby 26",
+      "month": "জানু ২৬",
       "description": "রাকিব",
       "amount": 300
     },
     {
       "serial": 79,
-      "month": "Rvby 26",
+      "month": "জানু ২৬",
       "description": "মোঃ ইমাম হাসান",
       "amount": 300
     },
@@ -867,7 +867,7 @@
     {
       "serial": 102,
       "month": "মে",
-      "description": "মো. Avey তাহের",
+      "description": "মো. আবু তাহের",
       "amount": 500
     },
     {
@@ -890,73 +890,73 @@
     },
     {
       "serial": 106,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "আবু সিদ্দিক",
       "amount": 300
     },
     {
       "serial": 107,
-      "month": "Ryb",
-      "description": "AvjAvwgb",
+      "month": "জুন",
+      "description": "আলআমিন",
       "amount": 300
     },
     {
       "serial": 108,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "শিরিনা",
       "amount": 500
     },
     {
       "serial": 109,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "শাইফুল ইসলাম সুজন",
       "amount": 300
     },
     {
       "serial": 110,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "রনি",
       "amount": 200
     },
     {
       "serial": 111,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "রবিন (সাইদুলের বন্ধু)",
       "amount": 200
     },
     {
       "serial": 112,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "মনির হোসেন",
       "amount": 300
     },
     {
       "serial": 113,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "রহমত উল্লাহ",
       "amount": 300
     },
     {
       "serial": 114,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "রনি (নবীর হোসেন)",
       "amount": 400
     },
     {
       "serial": 115,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "আবু সাইদ (টগা)",
       "amount": 300
     },
     {
       "serial": 116,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "মোঃ রিপন মিয়া",
       "amount": 300
     },
     {
       "serial": 117,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "রায়হান ফয়সাল",
       "amount": 300
     },
@@ -975,7 +975,7 @@
     {
       "serial": 120,
       "month": "আগস্ট",
-      "description": "সাইফুল ইসলাম (Avwgi আলী)",
+      "description": "সাইফুল ইসলাম (আমির আলী)",
       "amount": 300
     },
     {
@@ -1084,80 +1084,80 @@
   "otherExpense": [
     {
       "serial": 1,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "সাহেরা",
       "amount": 100
     },
     {
       "serial": 2,
-      "month": "Rvbyqvwi",
-      "description": "3 টি খাতা বাবদ (ফয়সাল)",
+      "month": "জানুয়ারি",
+      "description": "৩ টি খাতা বাবদ (ফয়সাল)",
       "amount": 760
     },
     {
       "serial": 3,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ আরিফ হোসেন",
       "amount": 50
     },
     {
       "serial": 4,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ হোসেন",
       "amount": 100
     },
     {
       "serial": 5,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ মাসুদ",
       "amount": 100
     },
     {
       "serial": 6,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ রনি",
       "amount": 100
     },
     {
       "serial": 7,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ ইমাম হাসান",
       "amount": 100
     },
     {
       "serial": 8,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ ইসমাইল",
       "amount": 100
     },
     {
       "serial": 9,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ রনি",
       "amount": 100
     },
     {
       "serial": 10,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ আফজাল",
       "amount": 100
     },
     {
       "serial": 11,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মিকাইল",
       "amount": 100
     },
     {
       "serial": 12,
-      "month": "Rvbyqvwi",
+      "month": "জানুয়ারি",
       "description": "মোঃ নাহিদ হোসেন",
       "amount": 100
     },
     {
       "serial": 13,
-      "month": "Rvbyqvwi",
-      "description": "02 টি খাতা (ফয়সাল)",
+      "month": "জানুয়ারি",
+      "description": "০২ টি খাতা (ফয়সাল)",
       "amount": 60
     },
     {
@@ -1294,49 +1294,49 @@
     },
     {
       "serial": 36,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "সালেহ আহমেদ",
       "amount": 100
     },
     {
       "serial": 37,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "মোসাঃ মরিয়ম",
       "amount": 100
     },
     {
       "serial": 38,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "আবু সিদ্দিক",
       "amount": 100
     },
     {
       "serial": 39,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "আবু সাইদ (টগা)",
       "amount": 100
     },
     {
       "serial": 40,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "নজরুল ইসলাম",
       "amount": 100
     },
     {
       "serial": 41,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "শাহ আলী",
       "amount": 100
     },
     {
       "serial": 42,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "সাত্তার",
       "amount": 100
     },
     {
       "serial": 43,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "আল আমিন",
       "amount": 100
     },
@@ -1355,7 +1355,7 @@
     {
       "serial": 46,
       "month": "আগস্ট",
-      "description": "সাইফুল ইসলাম (Avwgi আলী)",
+      "description": "সাইফুল ইসলাম (আমির আলী)",
       "amount": 100
     },
     {
@@ -1499,7 +1499,7 @@
     {
       "serial": 70,
       "month": "নভেম্বর",
-      "description": "kvn Rvjvj",
+      "description": "শাহ জালাল",
       "amount": 100
     },
     {
@@ -1517,7 +1517,7 @@
     {
       "serial": 73,
       "month": "নভেম্বর",
-      "description": "370 Kwc eB",
+      "description": "৩৭০ কপি বই",
       "amount": 1850
     },
     {
@@ -1564,25 +1564,25 @@
     },
     {
       "serial": 81,
-      "month": "Rvby 26",
+      "month": "জানু ২৬",
       "description": "মাসুদ ভাই",
       "amount": 100
     },
     {
       "serial": 82,
-      "month": "Rvby 26",
+      "month": "জানু ২৬",
       "description": "মাসুদ (নদীরপাড়)",
       "amount": 100
     },
     {
       "serial": 83,
-      "month": "Rvby 26",
+      "month": "জানু ২৬",
       "description": "রাকিব",
       "amount": 100
     },
     {
       "serial": 84,
-      "month": "Rvby 26",
+      "month": "জানু ২৬",
       "description": "মোঃ ইমাম হাসান",
       "amount": 100
     },
@@ -1727,7 +1727,7 @@
     {
       "serial": 108,
       "month": "মে",
-      "description": "মো. Avey তাহের",
+      "description": "মো. আবু তাহের",
       "amount": 150
     },
     {
@@ -1750,79 +1750,79 @@
     },
     {
       "serial": 112,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "আবু সিদ্দিক",
       "amount": 150
     },
     {
       "serial": 113,
-      "month": "Ryb",
-      "description": "AvjAvwgb",
+      "month": "জুন",
+      "description": "আলআমিন",
       "amount": 150
     },
     {
       "serial": 114,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "শিরিনা",
       "amount": 150
     },
     {
       "serial": 115,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "শাইফুল ইসলাম সুজন",
       "amount": 150
     },
     {
       "serial": 116,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "গ্যাস সিলিন্ডার কেনা বাবদ",
       "amount": 1800
     },
     {
       "serial": 117,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "রনি",
       "amount": 100
     },
     {
       "serial": 118,
-      "month": "Ryb",
+      "month": "জুন",
       "description": "রবিন (সাইদুলের বন্ধু)",
       "amount": 100
     },
     {
       "serial": 119,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "মনির হোসেন",
       "amount": 150
     },
     {
       "serial": 120,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "রহমত উল্লাহ",
       "amount": 150
     },
     {
       "serial": 121,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "রনি (নবীর হোসেন)",
       "amount": 150
     },
     {
       "serial": 122,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "আবু সাইদ (টগা)",
       "amount": 150
     },
     {
       "serial": 123,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "মোঃ রিপন মিয়া",
       "amount": 150
     },
     {
       "serial": 124,
-      "month": "RyjvB",
+      "month": "জুলাই",
       "description": "রায়হান ফয়সাল",
       "amount": 150
     },
@@ -1841,7 +1841,7 @@
     {
       "serial": 127,
       "month": "আগস্ট",
-      "description": "সাইফুল ইসলাম (Avwgi আলী)",
+      "description": "সাইফুল ইসলাম (আমির আলী)",
       "amount": 150
     },
     {
@@ -4350,7 +4350,7 @@
       "name": "মোঃ আবু সাইদ (ইকবাল)",
       "phone": "01700000040",
       "hasRealPhone": false,
-      "address": "আব্দুর inমাb",
+      "address": "আব্দুর রহমান",
       "issueDate": "2025-07-17",
       "principal": 50000,
       "profit": 10000,
@@ -4800,7 +4800,7 @@
       "seq": 47,
       "memberNo": "SRJ-047",
       "loanCode": "A47/25",
-      "name": "সাইফুল ইসলাম (Avwgi আলী)",
+      "name": "সাইফুল ইসলাম (আমির আলী)",
       "phone": "01700000047",
       "hasRealPhone": false,
       "address": "কামতাল",
@@ -7590,7 +7590,7 @@
       "name": "Dowlot Khan (Ikbal)",
       "phone": "01700000096",
       "hasRealPhone": false,
-      "address": "KvPcyi",
+      "address": "কাঁচপুর",
       "issueDate": "2026-02-22",
       "principal": 10000,
       "profit": 2000,
@@ -8174,7 +8174,7 @@
       "name": "Shamim-2 (Ikbal)",
       "phone": "01700000108",
       "hasRealPhone": false,
-      "address": "KvPcyi",
+      "address": "কাঁচপুর",
       "issueDate": "2026-04-19",
       "principal": 15000,
       "profit": 3000,
@@ -8767,7 +8767,7 @@
       "name": "Anisur Rahman (Ikbal)",
       "phone": "01700000123",
       "hasRealPhone": false,
-      "address": "কুতুবপুর, KvPucyi",
+      "address": "কুতুবপুর, কাঁচপুর",
       "issueDate": "2026-06-21",
       "principal": 25000,
       "profit": 5000,
@@ -9713,7 +9713,7 @@
       "name": "Shamim-2 (Ikbal)",
       "phone": "01700000153",
       "hasRealPhone": false,
-      "address": "KvPucyi",
+      "address": "কাঁচপুর",
       "issueDate": "2026-10-20",
       "principal": 20000,
       "profit": 4000,

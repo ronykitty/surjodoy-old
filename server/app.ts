@@ -131,6 +131,46 @@ function addDays(dateStr: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+async function recomputeLoanAndMemberTotals(loanId: number): Promise<{
+  paidAmount: number;
+  paidInstallments: number;
+  status: string;
+}> {
+  const loan = await dbGet<{
+    id: number;
+    member_id: number;
+    total_payable: number;
+    total_installments: number;
+    status: string;
+  }>('SELECT id, member_id, total_payable, total_installments, status FROM loans WHERE id = ?', [loanId]);
+
+  if (!loan) return { paidAmount: 0, paidInstallments: 0, status: 'active' };
+
+  const stats = await dbGet<{ cnt: string | number; total: string | number }>(
+    'SELECT COUNT(*) as cnt, COALESCE(SUM(amount), 0) as total FROM installments WHERE loan_id = ?',
+    [loanId]
+  );
+  const exactPaid = Number(stats?.total || 0);
+  const exactCount = Math.min(Number(loan.total_installments || 12), Number(stats?.cnt || 0));
+  const nextStatus = exactPaid >= Number(loan.total_payable) ? 'closed' : loan.status === 'overdue' ? 'overdue' : 'active';
+
+  await dbRun('UPDATE loans SET paid_amount = ?, paid_installments = ?, status = ? WHERE id = ?', [
+    exactPaid,
+    exactCount,
+    nextStatus,
+    loanId,
+  ]);
+
+  const openLoansRow = await dbGet<{ cnt: string | number }>(
+    "SELECT COUNT(*) as cnt FROM loans WHERE member_id = ? AND status != 'closed'",
+    [loan.member_id]
+  );
+  const hasOpen = Number(openLoansRow?.cnt || 0) > 0;
+  await dbRun('UPDATE members SET status = ? WHERE id = ?', [hasOpen ? 'active' : 'completed', loan.member_id]);
+
+  return { paidAmount: exactPaid, paidInstallments: exactCount, status: nextStatus };
+}
+
 async function generateMemberNo(): Promise<string> {
   const row = await dbGet<{ maxId: string | number | null }>('SELECT MAX(id) as maxId FROM members');
   const nextNum = 1001 + Number(row?.maxId || 0);
@@ -1293,7 +1333,9 @@ export function createApiApp(): express.Express {
       const expense = await dbAll(
         "SELECT * FROM other_ledger WHERE entry_type = 'expense' ORDER BY serial_no DESC, id DESC"
       );
-      const founderMonthlySavings = loadPdfSeed()?.founderMonthlySavings || [];
+      const founderMonthlySavings = await dbAll(
+        'SELECT id, month_label as month, faysal, noman, tajul, ikbal, mikail FROM founder_monthly_savings ORDER BY sort_order ASC, id ASC'
+      );
 
       res.json({
         income,
@@ -1348,6 +1390,257 @@ export function createApiApp(): express.Express {
       });
 
       res.status(201).json({ id: insertedId, serialNo: maxSerial + 1 });
+    })
+  );
+
+  // Mistake Correction: Update or Delete Other Income / Expense entry
+  app.patch(
+    '/api/admin/other-ledger/:id',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const id = Number(req.params.id);
+      const { entryType, entryMonth, description, amount } = req.body as {
+        entryType?: 'income' | 'expense';
+        entryMonth?: string;
+        description?: string;
+        amount?: number;
+      };
+      const existing = await dbGet<{
+        id: number;
+        entry_type: 'income' | 'expense';
+        entry_month: string;
+        description: string;
+        amount: number;
+      }>('SELECT id, entry_type, entry_month, description, amount FROM other_ledger WHERE id = ?', [id]);
+      if (!existing) {
+        res.status(404).json({ error: 'হিসাবের এন্ট্রি পাওয়া যায়নি।' });
+        return;
+      }
+
+      const nextType = entryType === 'income' || entryType === 'expense' ? entryType : existing.entry_type;
+      const nextMonth = entryMonth !== undefined ? entryMonth.trim() : existing.entry_month;
+      const nextDesc = description !== undefined && description.trim() ? description.trim() : existing.description;
+      const nextAmt = amount !== undefined && Number(amount) > 0 ? Number(amount) : existing.amount;
+
+      await dbRun('UPDATE other_ledger SET entry_type = ?, entry_month = ?, description = ?, amount = ? WHERE id = ?', [
+        nextType,
+        nextMonth,
+        nextDesc,
+        nextAmt,
+        id,
+      ]);
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'EDIT_OTHER_LEDGER',
+        entityType: 'other_ledger',
+        entityId: String(id),
+        details: `অন্যান্য হিসাব সংশোধন: "${existing.description}" (৳${existing.amount}) → "${nextDesc}" (৳${nextAmt})।`,
+        beforeObj: existing,
+        afterObj: { entry_type: nextType, entry_month: nextMonth, description: nextDesc, amount: nextAmt },
+      });
+
+      res.json({ ok: true });
+    })
+  );
+
+  app.delete(
+    '/api/admin/other-ledger/:id',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const id = Number(req.params.id);
+      const existing = await dbGet<{ id: number; entry_type: string; description: string; amount: number }>(
+        'SELECT id, entry_type, description, amount FROM other_ledger WHERE id = ?',
+        [id]
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'হিসাবের এন্ট্রি পাওয়া যায়নি।' });
+        return;
+      }
+      await dbRun('DELETE FROM other_ledger WHERE id = ?', [id]);
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'DELETE_OTHER_LEDGER',
+        entityType: 'other_ledger',
+        entityId: String(id),
+        details: `ভুল এন্ট্রি বাতিল (${existing.entry_type}): "${existing.description}" (৳${existing.amount}) মুছে ফেলা হয়েছে।`,
+        beforeObj: existing,
+      });
+      res.json({ ok: true });
+    })
+  );
+
+  // Founder Monthly Savings Matrix: Add Month or Edit Existing Month Row & Sync Investor Balances
+  app.post(
+    '/api/admin/founder-savings',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const { month, faysal, noman, tajul, ikbal, mikail } = req.body as {
+        month?: string;
+        faysal?: number;
+        noman?: number;
+        tajul?: number;
+        ikbal?: number;
+        mikail?: number;
+      };
+      if (!month?.trim()) {
+        res.status(400).json({ error: 'মাসের নাম দিন (যেমন: Dec-26 বা ডিসে-২৬)।' });
+        return;
+      }
+      const cleanMonth = month.trim();
+      const vals = {
+        faysal: Math.max(0, Number(faysal || 0)),
+        noman: Math.max(0, Number(noman || 0)),
+        tajul: Math.max(0, Number(tajul || 0)),
+        ikbal: Math.max(0, Number(ikbal || 0)),
+        mikail: Math.max(0, Number(mikail || 0)),
+      };
+
+      const existing = await dbGet<{
+        id: number;
+        faysal: number;
+        noman: number;
+        tajul: number;
+        ikbal: number;
+        mikail: number;
+      }>('SELECT id, faysal, noman, tajul, ikbal, mikail FROM founder_monthly_savings WHERE month_label = ?', [
+        cleanMonth,
+      ]);
+
+      let rowId = existing?.id || 0;
+      if (existing) {
+        await dbRun(
+          `UPDATE founder_monthly_savings
+           SET faysal = ?, noman = ?, tajul = ?, ikbal = ?, mikail = ?, updated_at = ?
+           WHERE id = ?`,
+          [vals.faysal, vals.noman, vals.tajul, vals.ikbal, vals.mikail, new Date().toISOString(), existing.id]
+        );
+      } else {
+        const maxSort = await dbGet<{ m: string | number }>('SELECT COALESCE(MAX(sort_order), 0) as m FROM founder_monthly_savings');
+        rowId = await dbInsert(
+          `INSERT INTO founder_monthly_savings (month_label, sort_order, faysal, noman, tajul, ikbal, mikail, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [cleanMonth, Number(maxSort?.m || 0) + 1, vals.faysal, vals.noman, vals.tajul, vals.ikbal, vals.mikail, new Date().toISOString()]
+        );
+      }
+
+      const todayIso = new Date().toISOString().slice(0, 10);
+      for (const k of ['faysal', 'noman', 'tajul', 'ikbal', 'mikail'] as const) {
+        const prev = Number(existing?.[k] || 0);
+        const delta = vals[k] - prev;
+        if (delta !== 0) {
+          const inv = await dbGet<{ id: number; monthly_savings: number; invested_amount: number }>(
+            'SELECT id, monthly_savings, invested_amount FROM investors WHERE LOWER(username) = ? OR LOWER(username) = ?',
+            [k, `${k}_founder`]
+          );
+          if (inv) {
+            const nextSav = Math.max(0, Number(inv.monthly_savings || 0) + delta);
+            const nextInv = Math.max(0, Number(inv.invested_amount || 0) + delta);
+            await dbRun('UPDATE investors SET monthly_savings = ?, invested_amount = ? WHERE id = ?', [
+              nextSav,
+              nextInv,
+              inv.id,
+            ]);
+            await dbRun(
+              `INSERT INTO investor_transactions (investor_id, tx_type, amount, note, tx_date, recorded_by)
+               VALUES (?, 'savings', ?, ?, ?, ?)`,
+              [inv.id, Math.abs(delta), `${existing ? 'সংশোধিত ' : ''}মাসিক সঞ্চয় (${cleanMonth})`, todayIso, req.auth!.fullName]
+            );
+          }
+        }
+      }
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: existing ? 'EDIT_FOUNDER_SAVINGS' : 'ADD_FOUNDER_SAVINGS',
+        entityType: 'founder_monthly_savings',
+        entityId: cleanMonth,
+        details: `${cleanMonth} মাসের উদ্যোক্তা সঞ্চয় জমা হালনাগাদ করা হয়েছে (ফয়সাল ৳${vals.faysal}, নোমান ৳${vals.noman}, তাজুল ৳${vals.tajul}, ইকবাল ৳${vals.ikbal}, মিকাইল ৳${vals.mikail})।`,
+      });
+
+      res.status(existing ? 200 : 201).json({ ok: true, id: rowId });
+    })
+  );
+
+  app.patch(
+    '/api/admin/founder-savings/:id',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const id = Number(req.params.id);
+      const { month, faysal, noman, tajul, ikbal, mikail } = req.body as {
+        month?: string;
+        faysal?: number;
+        noman?: number;
+        tajul?: number;
+        ikbal?: number;
+        mikail?: number;
+      };
+      const existing = await dbGet<{
+        id: number;
+        month_label: string;
+        faysal: number;
+        noman: number;
+        tajul: number;
+        ikbal: number;
+        mikail: number;
+      }>('SELECT * FROM founder_monthly_savings WHERE id = ?', [id]);
+      if (!existing) {
+        res.status(404).json({ error: 'সঞ্চয়ের সারি পাওয়া যায়নি।' });
+        return;
+      }
+
+      const nextMonth = month?.trim() || existing.month_label;
+      const vals = {
+        faysal: faysal !== undefined ? Math.max(0, Number(faysal)) : Number(existing.faysal || 0),
+        noman: noman !== undefined ? Math.max(0, Number(noman)) : Number(existing.noman || 0),
+        tajul: tajul !== undefined ? Math.max(0, Number(tajul)) : Number(existing.tajul || 0),
+        ikbal: ikbal !== undefined ? Math.max(0, Number(ikbal)) : Number(existing.ikbal || 0),
+        mikail: mikail !== undefined ? Math.max(0, Number(mikail)) : Number(existing.mikail || 0),
+      };
+
+      await dbRun(
+        `UPDATE founder_monthly_savings
+         SET month_label = ?, faysal = ?, noman = ?, tajul = ?, ikbal = ?, mikail = ?, updated_at = ?
+         WHERE id = ?`,
+        [nextMonth, vals.faysal, vals.noman, vals.tajul, vals.ikbal, vals.mikail, new Date().toISOString(), id]
+      );
+
+      for (const k of ['faysal', 'noman', 'tajul', 'ikbal', 'mikail'] as const) {
+        const delta = vals[k] - Number(existing[k] || 0);
+        if (delta !== 0) {
+          const inv = await dbGet<{ id: number; monthly_savings: number; invested_amount: number }>(
+            'SELECT id, monthly_savings, invested_amount FROM investors WHERE LOWER(username) = ? OR LOWER(username) = ?',
+            [k, `${k}_founder`]
+          );
+          if (inv) {
+            await dbRun('UPDATE investors SET monthly_savings = ?, invested_amount = ? WHERE id = ?', [
+              Math.max(0, Number(inv.monthly_savings || 0) + delta),
+              Math.max(0, Number(inv.invested_amount || 0) + delta),
+              inv.id,
+            ]);
+          }
+        }
+      }
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'EDIT_FOUNDER_SAVINGS',
+        entityType: 'founder_monthly_savings',
+        entityId: nextMonth,
+        details: `${nextMonth} মাসের উদ্যোক্তা সঞ্চয় সংশোধন করা হয়েছে।`,
+        beforeObj: existing,
+        afterObj: { month_label: nextMonth, ...vals },
+      });
+
+      res.json({ ok: true });
     })
   );
 
@@ -1460,14 +1753,15 @@ export function createApiApp(): express.Express {
       );
 
       let createdLoanCode = '';
-      if (initialLoan && initialLoan.principalAmount > 0 && initialLoan.totalInstallments > 0) {
+      if (initialLoan && initialLoan.principalAmount > 0) {
         const principal = Number(initialLoan.principalAmount);
-        const rate = Number(initialLoan.interestRate ?? 12);
+        const rate = Number(initialLoan.interestRate ?? 20);
         const totalPayable = Math.round(principal + (principal * rate) / 100);
-        const instCount = Number(initialLoan.totalInstallments);
+        const instCount = Number(initialLoan.totalInstallments || 12);
+        const freq = initialLoan.frequency || 'monthly';
         const instAmount = Math.ceil(totalPayable / instCount);
         createdLoanCode = await generateLoanCode();
-        const freqDays = initialLoan.frequency === 'daily' ? 1 : initialLoan.frequency === 'monthly' ? 30 : 7;
+        const freqDays = freq === 'daily' ? 1 : freq === 'monthly' ? 30 : 7;
 
         await dbRun(
           `INSERT INTO loans (
@@ -1483,7 +1777,7 @@ export function createApiApp(): express.Express {
             totalPayable,
             instAmount,
             instCount,
-            initialLoan.frequency || 'weekly',
+            freq,
             joinedAt,
             addDays(joinedAt, freqDays),
             initialLoan.purpose?.trim() || 'ব্যবসায়িক মূলধন',
@@ -1532,19 +1826,20 @@ export function createApiApp(): express.Express {
         res.status(404).json({ error: 'গ্রাহক পাওয়া যায়নি।' });
         return;
       }
-      if (!principalAmount || principalAmount <= 0 || !totalInstallments || totalInstallments <= 0) {
-        res.status(400).json({ error: 'সঠিক ঋণের পরিমাণ ও কিস্তি সংখ্যা দিন।' });
+      if (!principalAmount || principalAmount <= 0) {
+        res.status(400).json({ error: 'সঠিক ঋণের পরিমাণ দিন।' });
         return;
       }
 
       const principal = Number(principalAmount);
-      const rate = Number(interestRate ?? 12);
+      const rate = Number(interestRate ?? 20);
       const totalPayable = Math.round(principal + (principal * rate) / 100);
-      const instCount = Number(totalInstallments);
+      const instCount = Number(totalInstallments || 12);
+      const freq = frequency || 'monthly';
       const instAmount = Math.ceil(totalPayable / instCount);
       const loanCode = await generateLoanCode();
       const startDate = new Date().toISOString().slice(0, 10);
-      const freqDays = frequency === 'daily' ? 1 : frequency === 'monthly' ? 30 : 7;
+      const freqDays = freq === 'daily' ? 1 : freq === 'monthly' ? 30 : 7;
 
       await dbRun(
         `INSERT INTO loans (
@@ -1560,7 +1855,7 @@ export function createApiApp(): express.Express {
           totalPayable,
           instAmount,
           instCount,
-          frequency || 'weekly',
+          freq,
           startDate,
           addDays(startDate, freqDays),
           purpose?.trim() || '',
@@ -1578,7 +1873,7 @@ export function createApiApp(): express.Express {
         action: 'CREATE_LOAN',
         entityType: 'loan',
         entityId: loanCode,
-        details: `${member.name} (${member.member_no}) এর নামে ৳${principal} টাকার নতুন ঋণ (${loanCode}) অনুমোদন করা হয়েছে।`,
+        details: `${member.name} (${member.member_no}) এর নামে ৳${principal} টাকার নতুন ঋণ (${loanCode}, ${instCount} কিস্তি) অনুমোদন করা হয়েছে।`,
       });
 
       res.status(201).json({ loanCode, totalPayable, installmentAmount: instAmount });
@@ -1782,6 +2077,142 @@ export function createApiApp(): express.Express {
     })
   );
 
+  // Mistake Correction: Edit Loan Details & Recompute Payable / Status
+  app.patch(
+    '/api/admin/loans/:id',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const loanId = Number(req.params.id);
+      const { principalAmount, interestRate, totalInstallments, frequency, purpose, notes, nextDueDate, status } =
+        req.body as {
+          principalAmount?: number;
+          interestRate?: number;
+          totalInstallments?: number;
+          frequency?: 'weekly' | 'monthly' | 'daily';
+          purpose?: string;
+          notes?: string;
+          nextDueDate?: string;
+          status?: 'active' | 'closed' | 'overdue';
+        };
+
+      const loan = await dbGet<Record<string, unknown>>('SELECT * FROM loans WHERE id = ?', [loanId]);
+      if (!loan) {
+        res.status(404).json({ error: 'ঋণ অ্যাকাউন্ট পাওয়া যায়নি।' });
+        return;
+      }
+
+      const nextPrincipal =
+        principalAmount !== undefined && Number(principalAmount) > 0
+          ? Number(principalAmount)
+          : Number(loan.principal_amount);
+      const nextRate = interestRate !== undefined ? Number(interestRate) : Number(loan.interest_rate || 20);
+      const nextTotalInst =
+        totalInstallments !== undefined && Number(totalInstallments) > 0
+          ? Number(totalInstallments)
+          : Number(loan.total_installments || 12);
+      const nextFreq = frequency || String(loan.frequency || 'monthly');
+      const nextTotalPayable = Math.round(nextPrincipal + (nextPrincipal * nextRate) / 100);
+      const nextInstAmount = Math.ceil(nextTotalPayable / nextTotalInst);
+      const paidAmt = Number(loan.paid_amount || 0);
+      const nextStatus = status || (paidAmt >= nextTotalPayable ? 'closed' : 'active');
+      const nextPurpose = purpose !== undefined ? purpose.trim() : String(loan.purpose || '');
+      const nextNotes = notes !== undefined ? notes.trim() : String(loan.notes || '');
+      const nextDue = nextDueDate !== undefined && nextDueDate.trim() ? nextDueDate.trim() : String(loan.next_due_date);
+
+      await dbRun(
+        `UPDATE loans
+         SET principal_amount = ?, interest_rate = ?, total_payable = ?, installment_amount = ?,
+             total_installments = ?, frequency = ?, next_due_date = ?, status = ?, purpose = ?, notes = ?
+         WHERE id = ?`,
+        [
+          nextPrincipal,
+          nextRate,
+          nextTotalPayable,
+          nextInstAmount,
+          nextTotalInst,
+          nextFreq,
+          nextDue,
+          nextStatus,
+          nextPurpose,
+          nextNotes,
+          loanId,
+        ]
+      );
+
+      const openLoansRow = await dbGet<{ cnt: string | number }>(
+        "SELECT COUNT(*) as cnt FROM loans WHERE member_id = ? AND status != 'closed'",
+        [loan.member_id]
+      );
+      await dbRun('UPDATE members SET status = ? WHERE id = ?', [
+        Number(openLoansRow?.cnt || 0) > 0 ? 'active' : 'completed',
+        loan.member_id,
+      ]);
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'EDIT_LOAN',
+        entityType: 'loan',
+        entityId: String(loan.loan_code),
+        details: `ঋণ ${loan.loan_code} সংশোধন করা হয়েছে (আসল: ৳${nextPrincipal}, কিস্তি: ${nextTotalInst}টি)।`,
+        beforeObj: loan,
+        afterObj: {
+          principal_amount: nextPrincipal,
+          interest_rate: nextRate,
+          total_payable: nextTotalPayable,
+          total_installments: nextTotalInst,
+          status: nextStatus,
+        },
+      });
+
+      res.json({ ok: true });
+    })
+  );
+
+  // Mistake Correction: Delete Mistaken Loan
+  app.delete(
+    '/api/admin/loans/:id',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const loanId = Number(req.params.id);
+      const loan = await dbGet<{ id: number; member_id: number; loan_code: string; principal_amount: number }>(
+        'SELECT id, member_id, loan_code, principal_amount FROM loans WHERE id = ?',
+        [loanId]
+      );
+      if (!loan) {
+        res.status(404).json({ error: 'ঋণ অ্যাকাউন্ট পাওয়া যায়নি।' });
+        return;
+      }
+
+      await dbRun('DELETE FROM installments WHERE loan_id = ?', [loanId]);
+      await dbRun('DELETE FROM payment_requests WHERE loan_id = ?', [loanId]);
+      await dbRun('DELETE FROM loans WHERE id = ?', [loanId]);
+
+      const openLoansRow = await dbGet<{ cnt: string | number }>(
+        "SELECT COUNT(*) as cnt FROM loans WHERE member_id = ? AND status != 'closed'",
+        [loan.member_id]
+      );
+      await dbRun('UPDATE members SET status = ? WHERE id = ?', [
+        Number(openLoansRow?.cnt || 0) > 0 ? 'active' : 'completed',
+        loan.member_id,
+      ]);
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'DELETE_LOAN',
+        entityType: 'loan',
+        entityId: loan.loan_code,
+        details: `ভুল এন্ট্রি করা ঋণ ${loan.loan_code} (৳${loan.principal_amount}) মুছে ফেলা হয়েছে।`,
+        beforeObj: loan,
+      });
+
+      res.json({ ok: true });
+    })
+  );
+
   // Admin: Collect Installment (Kisti Adai)
   app.post(
     '/api/admin/installments',
@@ -1895,6 +2326,102 @@ export function createApiApp(): express.Express {
         remaining,
         status: nextStatus,
       });
+    })
+  );
+
+  // Mistake Correction: Edit or Reverse/Delete Mistaken Installment Entry
+  app.patch(
+    '/api/admin/installments/:id',
+    requireAuth(['superadmin', 'admin', 'staff']),
+    wrap(async (req: AuthedRequest, res) => {
+      const id = Number(req.params.id);
+      const { amount, paymentMethod, trxId, paidAt, notes } = req.body as {
+        amount?: number;
+        paymentMethod?: string;
+        trxId?: string;
+        paidAt?: string;
+        notes?: string;
+      };
+
+      const inst = await dbGet<{
+        id: number;
+        loan_id: number;
+        member_id: number;
+        amount: number;
+        paid_at: string;
+        payment_method: string;
+        trx_id: string;
+        receipt_no: string;
+        notes: string;
+      }>('SELECT * FROM installments WHERE id = ?', [id]);
+      if (!inst) {
+        res.status(404).json({ error: 'কিস্তির রসিদ পাওয়া যায়নি।' });
+        return;
+      }
+
+      const nextAmount = amount !== undefined && Number(amount) > 0 ? Number(amount) : Number(inst.amount);
+      const nextMethod = paymentMethod || inst.payment_method;
+      const nextTrx = trxId !== undefined ? trxId.trim() : inst.trx_id;
+      const nextPaidAt = paidAt !== undefined && paidAt.trim() ? paidAt.trim() : inst.paid_at;
+      const nextNotes = notes !== undefined ? notes.trim() : inst.notes;
+
+      await dbRun(
+        `UPDATE installments
+         SET amount = ?, payment_method = ?, trx_id = ?, paid_at = ?, notes = ?
+         WHERE id = ?`,
+        [nextAmount, nextMethod, nextTrx, nextPaidAt, nextNotes, id]
+      );
+
+      const totals = await recomputeLoanAndMemberTotals(Number(inst.loan_id));
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'EDIT_INSTALLMENT',
+        entityType: 'installment',
+        entityId: inst.receipt_no,
+        details: `রসিদ ${inst.receipt_no} সংশোধন করা হয়েছে (৳${inst.amount} → ৳${nextAmount})।`,
+        beforeObj: inst,
+        afterObj: { amount: nextAmount, payment_method: nextMethod, paid_at: nextPaidAt },
+      });
+
+      res.json({ ok: true, ...totals });
+    })
+  );
+
+  app.delete(
+    '/api/admin/installments/:id',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const id = Number(req.params.id);
+      const inst = await dbGet<{
+        id: number;
+        loan_id: number;
+        member_id: number;
+        amount: number;
+        receipt_no: string;
+      }>('SELECT id, loan_id, member_id, amount, receipt_no FROM installments WHERE id = ?', [id]);
+      if (!inst) {
+        res.status(404).json({ error: 'কিস্তির রসিদ পাওয়া যায়নি।' });
+        return;
+      }
+
+      await dbRun('DELETE FROM installments WHERE id = ?', [id]);
+      const totals = await recomputeLoanAndMemberTotals(Number(inst.loan_id));
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'DELETE_INSTALLMENT',
+        entityType: 'installment',
+        entityId: inst.receipt_no,
+        details: `ভুল এন্ট্রি বাতিল: রসিদ ${inst.receipt_no} (৳${inst.amount}) রিভার্স করে ঋণ ব্যালেন্স সমন্বয় করা হয়েছে।`,
+        beforeObj: inst,
+      });
+
+      res.json({ ok: true, ...totals });
     })
   );
 
@@ -2253,14 +2780,14 @@ export function createApiApp(): express.Express {
     })
   );
 
-  // Admin: Record Investor Deposit / Profit / Withdrawal
+  // Admin: Record Investor Deposit / Monthly Savings / Profit / Withdrawal
   app.post(
     '/api/admin/investors/:id/transactions',
     requireAuth(['superadmin', 'admin']),
     wrap(async (req: AuthedRequest, res) => {
       const investorId = Number(req.params.id);
       const { txType, amount, note } = req.body as {
-        txType: 'deposit' | 'profit' | 'withdrawal';
+        txType: 'deposit' | 'savings' | 'profit' | 'withdrawal';
         amount: number;
         note?: string;
       };
@@ -2268,6 +2795,8 @@ export function createApiApp(): express.Express {
         id: number;
         investor_code: string;
         full_name: string;
+        initial_capital: number;
+        monthly_savings: number;
         invested_amount: number;
         total_profit_earned: number;
         profit_withdrawn: number;
@@ -2286,7 +2815,15 @@ export function createApiApp(): express.Express {
       );
 
       if (txType === 'deposit') {
-        await dbRun('UPDATE investors SET invested_amount = invested_amount + ? WHERE id = ?', [Number(amount), inv.id]);
+        await dbRun(
+          'UPDATE investors SET initial_capital = initial_capital + ?, invested_amount = invested_amount + ? WHERE id = ?',
+          [Number(amount), Number(amount), inv.id]
+        );
+      } else if (txType === 'savings') {
+        await dbRun(
+          'UPDATE investors SET monthly_savings = monthly_savings + ?, invested_amount = invested_amount + ? WHERE id = ?',
+          [Number(amount), Number(amount), inv.id]
+        );
       } else if (txType === 'profit') {
         await dbRun('UPDATE investors SET total_profit_earned = total_profit_earned + ? WHERE id = ?', [
           Number(amount),
@@ -2303,10 +2840,201 @@ export function createApiApp(): express.Express {
         action: 'INVESTOR_TRANSACTION',
         entityType: 'investor',
         entityId: inv.investor_code,
-        details: `${inv.full_name} এর হিসাবে ${txType} বাবদ ৳${amount} এন্ট্রি করা হয়েছে।`,
+        details: `${inv.full_name} এর হিসাবে ${txType === 'savings' ? 'মাসিক সঞ্চয় জমা' : txType} বাবদ ৳${amount} এন্ট্রি করা হয়েছে।`,
       });
 
       res.status(201).json({ ok: true });
+    })
+  );
+
+  // Mistake Correction: Edit or Reverse Investor Transaction
+  app.patch(
+    '/api/admin/investor-transactions/:txId',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const txId = Number(req.params.txId);
+      const { txType, amount, note, txDate } = req.body as {
+        txType?: 'deposit' | 'savings' | 'profit' | 'withdrawal';
+        amount?: number;
+        note?: string;
+        txDate?: string;
+      };
+
+      const tx = await dbGet<{
+        id: number;
+        investor_id: number;
+        tx_type: 'deposit' | 'savings' | 'profit' | 'withdrawal';
+        amount: number;
+        note: string;
+        tx_date: string;
+      }>('SELECT * FROM investor_transactions WHERE id = ?', [txId]);
+      if (!tx) {
+        res.status(404).json({ error: 'লেনদেনের এন্ট্রি পাওয়া যায়নি।' });
+        return;
+      }
+
+      const inv = await dbGet<{
+        id: number;
+        investor_code: string;
+        full_name: string;
+        initial_capital: number;
+        monthly_savings: number;
+        invested_amount: number;
+        total_profit_earned: number;
+        profit_withdrawn: number;
+      }>('SELECT * FROM investors WHERE id = ?', [tx.investor_id]);
+      if (!inv) {
+        res.status(404).json({ error: 'বিনিয়োগকারী পাওয়া যায়নি।' });
+        return;
+      }
+
+      const nextType = txType || tx.tx_type;
+      const nextAmt = amount !== undefined && Number(amount) > 0 ? Number(amount) : Number(tx.amount);
+      const nextNote = note !== undefined ? note.trim() : tx.note;
+      const nextDate = txDate !== undefined && txDate.trim() ? txDate.trim() : tx.tx_date;
+
+      let initCap = Number(inv.initial_capital || 0);
+      let sav = Number(inv.monthly_savings || 0);
+      let totalInv = Number(inv.invested_amount || 0);
+      let profitEarned = Number(inv.total_profit_earned || 0);
+      let profitWithdrawn = Number(inv.profit_withdrawn || 0);
+
+      const oldAmt = Number(tx.amount || 0);
+      const isOldSavings = tx.tx_type === 'savings' || (tx.tx_type === 'deposit' && (tx.note || '').includes('সঞ্চয়'));
+      if (tx.tx_type === 'deposit') {
+        totalInv -= oldAmt;
+        if (isOldSavings) sav -= oldAmt;
+        else initCap -= oldAmt;
+      } else if (tx.tx_type === 'savings') {
+        totalInv -= oldAmt;
+        sav -= oldAmt;
+      } else if (tx.tx_type === 'profit') {
+        profitEarned -= oldAmt;
+      } else if (tx.tx_type === 'withdrawal') {
+        profitWithdrawn -= oldAmt;
+      }
+
+      const isNewSavings = nextType === 'savings' || (nextType === 'deposit' && nextNote.includes('সঞ্চয়'));
+      if (nextType === 'deposit') {
+        totalInv += nextAmt;
+        if (isNewSavings) sav += nextAmt;
+        else initCap += nextAmt;
+      } else if (nextType === 'savings') {
+        totalInv += nextAmt;
+        sav += nextAmt;
+      } else if (nextType === 'profit') {
+        profitEarned += nextAmt;
+      } else if (nextType === 'withdrawal') {
+        profitWithdrawn += nextAmt;
+      }
+
+      await dbRun(
+        'UPDATE investor_transactions SET tx_type = ?, amount = ?, note = ?, tx_date = ? WHERE id = ?',
+        [nextType, nextAmt, nextNote, nextDate, txId]
+      );
+      await dbRun(
+        `UPDATE investors
+         SET initial_capital = ?, monthly_savings = ?, invested_amount = ?, total_profit_earned = ?, profit_withdrawn = ?
+         WHERE id = ?`,
+        [
+          Math.max(0, initCap),
+          Math.max(0, sav),
+          Math.max(0, totalInv),
+          Math.max(0, profitEarned),
+          Math.max(0, profitWithdrawn),
+          inv.id,
+        ]
+      );
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'EDIT_INVESTOR_TX',
+        entityType: 'investor',
+        entityId: inv.investor_code,
+        details: `${inv.full_name} এর লেনদেন সংশোধন (${tx.tx_type}: ৳${oldAmt} → ${nextType}: ৳${nextAmt})।`,
+      });
+
+      res.json({ ok: true });
+    })
+  );
+
+  app.delete(
+    '/api/admin/investor-transactions/:txId',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const txId = Number(req.params.txId);
+      const tx = await dbGet<{
+        id: number;
+        investor_id: number;
+        tx_type: 'deposit' | 'savings' | 'profit' | 'withdrawal';
+        amount: number;
+        note: string;
+      }>('SELECT * FROM investor_transactions WHERE id = ?', [txId]);
+      if (!tx) {
+        res.status(404).json({ error: 'লেনদেনের এন্ট্রি পাওয়া যায়নি।' });
+        return;
+      }
+      const inv = await dbGet<{
+        id: number;
+        investor_code: string;
+        full_name: string;
+        initial_capital: number;
+        monthly_savings: number;
+        invested_amount: number;
+        total_profit_earned: number;
+        profit_withdrawn: number;
+      }>('SELECT * FROM investors WHERE id = ?', [tx.investor_id]);
+      if (inv) {
+        const oldAmt = Number(tx.amount || 0);
+        const isOldSavings = tx.tx_type === 'savings' || (tx.tx_type === 'deposit' && (tx.note || '').includes('সঞ্চয়'));
+        let initCap = Number(inv.initial_capital || 0);
+        let sav = Number(inv.monthly_savings || 0);
+        let totalInv = Number(inv.invested_amount || 0);
+        let profitEarned = Number(inv.total_profit_earned || 0);
+        let profitWithdrawn = Number(inv.profit_withdrawn || 0);
+
+        if (tx.tx_type === 'deposit') {
+          totalInv -= oldAmt;
+          if (isOldSavings) sav -= oldAmt;
+          else initCap -= oldAmt;
+        } else if (tx.tx_type === 'savings') {
+          totalInv -= oldAmt;
+          sav -= oldAmt;
+        } else if (tx.tx_type === 'profit') {
+          profitEarned -= oldAmt;
+        } else if (tx.tx_type === 'withdrawal') {
+          profitWithdrawn -= oldAmt;
+        }
+
+        await dbRun(
+          `UPDATE investors
+           SET initial_capital = ?, monthly_savings = ?, invested_amount = ?, total_profit_earned = ?, profit_withdrawn = ?
+           WHERE id = ?`,
+          [
+            Math.max(0, initCap),
+            Math.max(0, sav),
+            Math.max(0, totalInv),
+            Math.max(0, profitEarned),
+            Math.max(0, profitWithdrawn),
+            inv.id,
+          ]
+        );
+
+        await logAudit({
+          actorEmail: req.auth!.email || req.auth!.username,
+          actorName: req.auth!.fullName,
+          actorRole: req.auth!.role,
+          action: 'DELETE_INVESTOR_TX',
+          entityType: 'investor',
+          entityId: inv.investor_code,
+          details: `${inv.full_name} এর ভুল লেনদেন (${tx.tx_type}: ৳${oldAmt}) বাতিল করা হয়েছে।`,
+          beforeObj: tx,
+        });
+      }
+      await dbRun('DELETE FROM investor_transactions WHERE id = ?', [txId]);
+      res.json({ ok: true });
     })
   );
 
@@ -2366,9 +3094,11 @@ export function createApiApp(): express.Express {
 
         const principal = Number(row.principalAmount || 0);
         if (principal > 0) {
-          const totalPayable = Number(row.totalPayable || Math.round(principal * 1.12));
+          const totalPayable = Number(row.totalPayable || Math.round(principal * 1.2));
           const paidAmount = Number(row.paidAmount || 0);
-          const totalInst = Math.max(1, Number(row.totalInstallments || 40));
+          const totalInst = Math.max(1, Number(row.totalInstallments || 12));
+          const freq = row.frequency || 'monthly';
+          const freqDays = freq === 'daily' ? 1 : freq === 'monthly' ? 30 : 7;
           const paidInst = Math.min(totalInst, Number(row.paidInstallments || 0));
           const instAmount = Math.ceil(totalPayable / totalInst);
           const status = paidAmount >= totalPayable ? 'closed' : 'active';
@@ -2378,7 +3108,7 @@ export function createApiApp(): express.Express {
             `INSERT INTO loans (
                member_id, loan_code, principal_amount, interest_rate, total_payable, installment_amount,
                total_installments, paid_installments, paid_amount, frequency, start_date, next_due_date, status, purpose
-             ) VALUES (?, ?, ?, 12, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'পিডিএফ/বিজয় হিসাব থেকে ইম্পোর্ট')`,
+             ) VALUES (?, ?, ?, 20, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'পিডিএফ/বিজয় হিসাব থেকে ইম্পোর্ট')`,
             [
               memberRow.id,
               loanCode,
@@ -2388,9 +3118,9 @@ export function createApiApp(): express.Express {
               totalInst,
               paidInst,
               paidAmount,
-              row.frequency || 'weekly',
+              freq,
               today,
-              addDays(today, 7),
+              addDays(today, freqDays),
               status,
             ]
           );
@@ -2820,6 +3550,18 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS founder_monthly_savings (
+  id BIGSERIAL PRIMARY KEY,
+  month_label TEXT UNIQUE NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  faysal DOUBLE PRECISION NOT NULL DEFAULT 0,
+  noman DOUBLE PRECISION NOT NULL DEFAULT 0,
+  tajul DOUBLE PRECISION NOT NULL DEFAULT 0,
+  ikbal DOUBLE PRECISION NOT NULL DEFAULT 0,
+  mikail DOUBLE PRECISION NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS site_settings (
   key TEXT PRIMARY KEY,
   value_json TEXT NOT NULL,
@@ -2850,6 +3592,7 @@ CREATE TABLE IF NOT EXISTS site_settings (
         investors,
         investorTransactions,
         otherLedger,
+        founderMonthlySavings,
         paymentRequests,
         auditLogs,
         siteSettings,
@@ -2860,6 +3603,7 @@ CREATE TABLE IF NOT EXISTS site_settings (
         dbAll('SELECT * FROM investors'),
         dbAll('SELECT * FROM investor_transactions'),
         dbAll('SELECT * FROM other_ledger'),
+        dbAll('SELECT * FROM founder_monthly_savings ORDER BY sort_order ASC, id ASC'),
         dbAll('SELECT * FROM payment_requests'),
         dbAll('SELECT * FROM audit_logs'),
         dbAll('SELECT * FROM site_settings'),
@@ -2874,6 +3618,7 @@ CREATE TABLE IF NOT EXISTS site_settings (
         investors,
         investorTransactions,
         otherLedger,
+        founderMonthlySavings,
         paymentRequests,
         auditLogs,
         siteSettings,

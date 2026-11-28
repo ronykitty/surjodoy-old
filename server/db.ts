@@ -537,6 +537,18 @@ async function initPostgresSchemaAndSeed(): Promise<void> {
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS founder_monthly_savings (
+      id BIGSERIAL PRIMARY KEY,
+      month_label TEXT UNIQUE NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      faysal DOUBLE PRECISION NOT NULL DEFAULT 0,
+      noman DOUBLE PRECISION NOT NULL DEFAULT 0,
+      tajul DOUBLE PRECISION NOT NULL DEFAULT 0,
+      ikbal DOUBLE PRECISION NOT NULL DEFAULT 0,
+      mikail DOUBLE PRECISION NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS site_settings (
       key TEXT PRIMARY KEY,
       value_json TEXT NOT NULL,
@@ -643,10 +655,7 @@ async function initPostgresSchemaAndSeed(): Promise<void> {
     for (const row of seed.loans) {
       const collectorMatch = /\((Faysal|Noman|Tajul|Ikbal|Mikail)\)/i.exec(row.name);
       const collectorName = collectorMatch ? collectorMatch[1] : 'সূর্যোদয় মাঠ কর্মকর্তা';
-      const photoUrl =
-        /বেগম|আক্তার|খাতুন|মরিয়ম|সাহেরা|শিরিনা|সেলিনা|খাদিজা|তাছলিমা|কুলসুম|রেহেনা/.test(row.name)
-          ? '/src/assets/images/member_portrait_female_1_1795846316583.jpg'
-          : '/src/assets/images/member_portrait_male_1_1795846315826.jpg';
+      const photoUrl = '';
 
       const mRes = await client.query(
         `INSERT INTO members (member_no, name, father_or_husband, phone, email, nid, address, occupation, photo_url, status, joined_at, created_by)
@@ -725,10 +734,7 @@ async function initPostgresSchemaAndSeed(): Promise<void> {
 
     for (let idx = 0; idx < seed.founders.length; idx++) {
       const f = seed.founders[idx];
-      const photo =
-        idx % 2 === 0
-          ? '/src/assets/images/investor_portrait_male_1_1795846315893.jpg'
-          : '/src/assets/images/member_portrait_male_1_1795846315826.jpg';
+      const photo = '';
       const uRes = await client.query(
         `INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
          VALUES (NULL, $1, '', NULL, $2, 'investor', $3, '{"investorPortal":true}', 1) RETURNING id`,
@@ -985,6 +991,18 @@ function initSqliteSchemaAndSeed(): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS founder_monthly_savings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      month_label TEXT UNIQUE NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      faysal REAL NOT NULL DEFAULT 0,
+      noman REAL NOT NULL DEFAULT 0,
+      tajul REAL NOT NULL DEFAULT 0,
+      ikbal REAL NOT NULL DEFAULT 0,
+      mikail REAL NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS site_settings (
       key TEXT PRIMARY KEY,
       value_json TEXT NOT NULL,
@@ -1113,10 +1131,7 @@ function initSqliteSchemaAndSeed(): void {
     for (const row of seed.loans) {
       const collectorMatch = /\((Faysal|Noman|Tajul|Ikbal|Mikail)\)/i.exec(row.name);
       const collectorName = collectorMatch ? collectorMatch[1] : 'সূর্যোদয় মাঠ কর্মকর্তা';
-      const photoUrl =
-        /বেগম|আক্তার|খাতুন|মরিয়ম|সাহেরা|শিরিনা|সেলিনা|খাদিজা|তাছলিমা|কুলসুম|রেহেনা/.test(row.name)
-          ? '/src/assets/images/member_portrait_female_1_1795846316583.jpg'
-          : '/src/assets/images/member_portrait_male_1_1795846315826.jpg';
+      const photoUrl = '';
 
       const mRes = insertMember.run(
         row.memberNo,
@@ -1200,11 +1215,8 @@ function initSqliteSchemaAndSeed(): void {
     const realizedProfitPool = seed.meta.completedProfitNote || 247500;
     const investorIdMap: Record<string, number> = {};
 
-    seed.founders.forEach((f, idx) => {
-      const photo =
-        idx % 2 === 0
-          ? '/src/assets/images/investor_portrait_male_1_1795846315893.jpg'
-          : '/src/assets/images/member_portrait_male_1_1795846315826.jpg';
+    seed.founders.forEach((f) => {
+      const photo = '';
       const uRes = insertInvUser.run(f.username, f.fullName, photo);
       const userId = Number(uRes.lastInsertRowid);
       const estProfit = Math.round((realizedProfitPool * f.sharePercent) / 100);
@@ -1269,6 +1281,114 @@ function initSqliteSchemaAndSeed(): void {
   }
 }
 
+function cleanBijoyString(str: string): string {
+  if (!str) return str;
+  return str
+    .replace(/Rvbyqvwi/g, 'জানুয়ারি')
+    .replace(/Rvby\s*26/g, 'জানু ২৬')
+    .replace(/\bRyb\b/g, 'জুন')
+    .replace(/\bRyjvB\b/g, 'জুলাই')
+    .replace(/Avey\s+mvC`/g, 'আবু সাঈদ')
+    .replace(/\bAvey\b/g, 'আবু')
+    .replace(/AvjAvwgb/g, 'আলআমিন')
+    .replace(/Avwgi/g, 'আমির')
+    .replace(/\bkwid\b/g, 'শরিফ')
+    .replace(/kvn\s+Rvjvj/g, 'শাহ জালাল')
+    .replace(/370\s+Kwc\s+eB/g, '৩৭০ কপি বই')
+    .replace(/আব্দুর inমাb/g, 'আব্দুর রহমান')
+    .replace(/KvPucyi/g, 'কাঁচপুর')
+    .replace(/KvPcyi/g, 'কাঁচপুর')
+    .replace(/^3 টি খাতা বাবদ/g, '৩ টি খাতা বাবদ')
+    .replace(/^02 টি খাতা/g, '০২ টি খাতা');
+}
+
+async function runIdempotentDataRepairs(): Promise<void> {
+  // 1. Seed founder_monthly_savings table if empty
+  const savCntRow = await dbGet<{ c: string | number }>('SELECT COUNT(*) as c FROM founder_monthly_savings');
+  if (Number(savCntRow?.c || 0) === 0) {
+    const seed = loadPdfSeed();
+    if (seed?.founderMonthlySavings?.length) {
+      for (let idx = 0; idx < seed.founderMonthlySavings.length; idx++) {
+        const row = seed.founderMonthlySavings[idx];
+        await dbRun(
+          `INSERT INTO founder_monthly_savings (month_label, sort_order, faysal, noman, tajul, ikbal, mikail)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(month_label) DO NOTHING`,
+          [row.month, idx + 1, row.faysal, row.noman, row.tajul, row.ikbal, row.mikail]
+        );
+      }
+    }
+  }
+
+  // 2. Clear legacy stock placeholder portraits on members, investors, and non-admin users so blank profiles await real uploads
+  const legacyPhotos = [
+    '/src/assets/images/member_portrait_male_1_1795846315826.jpg',
+    '/src/assets/images/member_portrait_female_1_1795846316583.jpg',
+    '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
+  ];
+  for (const url of legacyPhotos) {
+    await dbRun("UPDATE members SET photo_url = '' WHERE photo_url = ?", [url]);
+    await dbRun("UPDATE investors SET photo_url = '' WHERE photo_url = ?", [url]);
+    await dbRun("UPDATE users SET photo_url = '' WHERE role IN ('member', 'investor') AND photo_url = ?", [url]);
+  }
+
+  // 3. Repair any Bijoy-corrupted strings in existing other_ledger, members, and loans tables
+  const otherRows = await dbAll<{ id: number; entry_month: string; description: string }>(
+    'SELECT id, entry_month, description FROM other_ledger'
+  );
+  for (const r of otherRows) {
+    const fixedMonth = cleanBijoyString(r.entry_month || '');
+    const fixedDesc = cleanBijoyString(r.description || '');
+    if (fixedMonth !== (r.entry_month || '') || fixedDesc !== (r.description || '')) {
+      await dbRun('UPDATE other_ledger SET entry_month = ?, description = ? WHERE id = ?', [
+        fixedMonth,
+        fixedDesc,
+        r.id,
+      ]);
+    }
+  }
+
+  const memberRows = await dbAll<{ id: number; name: string; address: string }>('SELECT id, name, address FROM members');
+  for (const m of memberRows) {
+    const fixedName = cleanBijoyString(m.name || '');
+    const fixedAddr = cleanBijoyString(m.address || '');
+    if (fixedName !== (m.name || '') || fixedAddr !== (m.address || '')) {
+      await dbRun('UPDATE members SET name = ?, address = ? WHERE id = ?', [fixedName, fixedAddr, m.id]);
+    }
+  }
+
+  const loanRows = await dbAll<{ id: number; purpose: string; notes: string }>('SELECT id, purpose, notes FROM loans');
+  for (const l of loanRows) {
+    const fixedPurpose = cleanBijoyString(l.purpose || '');
+    const fixedNotes = cleanBijoyString(l.notes || '');
+    if (fixedPurpose !== (l.purpose || '') || fixedNotes !== (l.notes || '')) {
+      await dbRun('UPDATE loans SET purpose = ?, notes = ? WHERE id = ?', [fixedPurpose, fixedNotes, l.id]);
+    }
+  }
+
+  // 4. Update legacy postal code 1410 -> 1400 in saved site_content & ensure new contact fields exist
+  const siteRow = await dbGet<{ value_json: string }>("SELECT value_json FROM site_settings WHERE key = 'site_content'");
+  if (siteRow?.value_json) {
+    try {
+      const parsed = JSON.parse(siteRow.value_json);
+      let changed = false;
+      if (parsed.contact?.address && (parsed.contact.address.includes('১৪১০') || parsed.contact.address.includes('1410'))) {
+        parsed.contact.address = parsed.contact.address.replace(/১৪১০/g, '১৪০০').replace(/1410/g, '1400');
+        changed = true;
+      }
+      if (!parsed.contact?.banglaQrMerchant) {
+        parsed.contact = { ...DEFAULT_SITE_CONTENT.contact, ...(parsed.contact || {}) };
+        changed = true;
+      }
+      if (changed) {
+        await dbRun("UPDATE site_settings SET value_json = ? WHERE key = 'site_content'", [JSON.stringify(parsed)]);
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+}
+
 export async function initDatabase(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
@@ -1277,6 +1397,7 @@ export async function initDatabase(): Promise<void> {
       } else {
         initSqliteSchemaAndSeed();
       }
+      await runIdempotentDataRepairs();
     })().catch((err) => {
       initPromise = null;
       throw err;

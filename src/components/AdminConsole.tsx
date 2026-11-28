@@ -168,6 +168,46 @@ export function AdminConsole({
     description: '',
     amount: '',
   });
+  const [founderSavingModal, setFounderSavingModal] = useState<{
+    id?: number;
+    month: string;
+    faysal: string;
+    noman: string;
+    tajul: string;
+    ikbal: string;
+    mikail: string;
+  } | null>(null);
+  const [savingFounderRow, setSavingFounderRow] = useState(false);
+  const [ledgerActionMsg, setLedgerActionMsg] = useState('');
+  const [editingLedgerRow, setEditingLedgerRow] = useState<{
+    id: number;
+    entryMonth: string;
+    description: string;
+    amount: string;
+  } | null>(null);
+  const [confirmDeleteLedgerId, setConfirmDeleteLedgerId] = useState<number | null>(null);
+
+  // Loan & Installment Mistake Correction State
+  const [editingLoan, setEditingLoan] = useState<{
+    id: number;
+    principalAmount: string;
+    interestRate: string;
+    totalInstallments: string;
+    frequency: 'weekly' | 'monthly' | 'daily';
+    purpose: string;
+    notes: string;
+    nextDueDate: string;
+    status: 'active' | 'closed' | 'overdue';
+  } | null>(null);
+  const [confirmDeleteLoanId, setConfirmDeleteLoanId] = useState<number | null>(null);
+  const [editingInstallment, setEditingInstallment] = useState<{
+    id: number;
+    amount: string;
+    paymentMethod: 'cash' | 'bkash' | 'nagad' | 'rocket' | 'bank' | 'bangla_qr';
+    paidAt: string;
+    notes: string;
+  } | null>(null);
+  const [confirmDeleteInstallmentId, setConfirmDeleteInstallmentId] = useState<number | null>(null);
 
   // Modals
   const [addMemberOpen, setAddMemberOpen] = useState(false);
@@ -182,7 +222,7 @@ export function AdminConsole({
     photoUrl: '',
     principalAmount: '30000',
     interestRate: '20',
-    totalInstallments: '10',
+    totalInstallments: '12',
     frequency: 'monthly',
     purpose: 'ক্ষুদ্র ব্যবসা মূলধন',
     guarantorName: '',
@@ -191,7 +231,7 @@ export function AdminConsole({
 
   const [collectTarget, setCollectTarget] = useState<{ member: MemberRecord; loan: LoanRecord } | null>(null);
   const [collectAmount, setCollectAmount] = useState('');
-  const [collectMethod, setCollectMethod] = useState<'cash' | 'bkash' | 'nagad' | 'bank'>('cash');
+  const [collectMethod, setCollectMethod] = useState<'cash' | 'bkash' | 'nagad' | 'rocket' | 'bank' | 'bangla_qr'>('cash');
   const [collectTrxId, setCollectTrxId] = useState('');
   const [collectNotes, setCollectNotes] = useState('');
 
@@ -199,14 +239,14 @@ export function AdminConsole({
   const [newLoanForm, setNewLoanForm] = useState({
     principalAmount: '30000',
     interestRate: '20',
-    totalInstallments: '10',
+    totalInstallments: '12',
     frequency: 'monthly',
     purpose: 'পুনরায় ব্যবসায়িক মূলধন',
     guarantorName: '',
     guarantorPhone: '',
   });
 
-  // Investor Modals
+  // Investor Modals & Profile Detail
   const [addInvestorOpen, setAddInvestorOpen] = useState(false);
   const [newInv, setNewInv] = useState({
     fullName: '',
@@ -218,6 +258,16 @@ export function AdminConsole({
     investedAmount: '',
     sharePercent: '',
   });
+  const [detailInvestor, setDetailInvestor] = useState<InvestorRecord | null>(null);
+  const [editingInvTx, setEditingInvTx] = useState<{
+    id: number;
+    txType: 'deposit' | 'savings' | 'profit' | 'withdrawal';
+    amount: string;
+    note: string;
+    txDate: string;
+  } | null>(null);
+  const [confirmDeleteInvTxId, setConfirmDeleteInvTxId] = useState<number | null>(null);
+  const [invActionMsg, setInvActionMsg] = useState('');
   const [editInvestorTarget, setEditInvestorTarget] = useState<InvestorRecord | null>(null);
   const [editInvForm, setEditInvForm] = useState({
     fullName: '',
@@ -234,7 +284,7 @@ export function AdminConsole({
   } | null>(null);
   const [invTxTarget, setInvTxTarget] = useState<InvestorRecord | null>(null);
   const [invTxForm, setInvTxForm] = useState({
-    txType: 'profit' as 'deposit' | 'profit' | 'withdrawal',
+    txType: 'savings' as 'deposit' | 'savings' | 'profit' | 'withdrawal',
     amount: '',
     note: '',
   });
@@ -423,7 +473,11 @@ export function AdminConsole({
         setMembers(memData);
         setDetailMember((prev) => (prev ? memData.find((x) => x.id === prev.id) || prev : null));
       }
-      if (invRes.ok) setInvestors(await invRes.json());
+      if (invRes.ok) {
+        const invData: InvestorRecord[] = await invRes.json();
+        setInvestors(invData);
+        setDetailInvestor((prev) => (prev ? invData.find((x) => x.id === prev.id) || prev : null));
+      }
       if (audRes.ok) setAuditLogs(await audRes.json());
       if (ledRes.ok) setOtherLedger(await ledRes.json());
       if (cmsRes.ok) setCmsContent(await cmsRes.json());
@@ -607,7 +661,7 @@ export function AdminConsole({
         photoUrl: '',
         principalAmount: '30000',
         interestRate: '20',
-        totalInstallments: '10',
+        totalInstallments: '12',
         frequency: 'monthly',
         purpose: 'ক্ষুদ্র ব্যবসা মূলধন',
         guarantorName: '',
@@ -675,6 +729,15 @@ export function AdminConsole({
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       setIssueLoanMember(null);
+      setNewLoanForm({
+        principalAmount: '30000',
+        interestRate: '20',
+        totalInstallments: '12',
+        frequency: 'monthly',
+        purpose: 'পুনরায় ব্যবসায়িক মূলধন',
+        guarantorName: '',
+        guarantorPhone: '',
+      });
       setProfileActionMsg(`নতুন ঋণ ${data.loanCode || ''} সফলভাবে ইস্যু হয়েছে।`);
       refreshAll();
     }
@@ -878,8 +941,127 @@ export function AdminConsole({
     });
     if (res.ok) {
       setInvTxTarget(null);
-      setInvTxForm({ txType: 'profit', amount: '', note: '' });
+      setInvTxForm({ txType: 'savings', amount: '', note: '' });
+      setInvActionMsg('বিনিয়োগকারীর লেনদেন সফলভাবে যুক্ত হয়েছে।');
       refreshAll();
+    }
+  };
+
+  const handleSaveInvTxEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingInvTx) return;
+    const res = await fetch(`/api/admin/investor-transactions/${editingInvTx.id}`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({
+        txType: editingInvTx.txType,
+        amount: Number(editingInvTx.amount),
+        note: editingInvTx.note,
+        txDate: editingInvTx.txDate,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setEditingInvTx(null);
+      setInvActionMsg(data.message || 'লেনদেন সংশোধন ও হিসাব সমন্বয় হয়েছে।');
+      refreshAll();
+    } else {
+      setInvActionMsg(data.error || 'সংশোধন করা যায়নি।');
+    }
+  };
+
+  const handleDeleteInvTx = async (txId: number) => {
+    const res = await fetch(`/api/admin/investor-transactions/${txId}`, {
+      method: 'DELETE',
+      headers: authHeaders,
+    });
+    const data = await res.json().catch(() => ({}));
+    setConfirmDeleteInvTxId(null);
+    if (res.ok) {
+      setInvActionMsg(data.message || 'লেনদেনটি বাতিল করে ব্যালেন্স সমন্বয় করা হয়েছে।');
+      refreshAll();
+    } else {
+      setInvActionMsg(data.error || 'বাতিল করা যায়নি।');
+    }
+  };
+
+  const handleSaveLoanEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingLoan) return;
+    const res = await fetch(`/api/admin/loans/${editingLoan.id}`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({
+        principalAmount: Number(editingLoan.principalAmount),
+        interestRate: Number(editingLoan.interestRate),
+        totalInstallments: Number(editingLoan.totalInstallments),
+        frequency: editingLoan.frequency,
+        purpose: editingLoan.purpose,
+        notes: editingLoan.notes,
+        nextDueDate: editingLoan.nextDueDate,
+        status: editingLoan.status,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setEditingLoan(null);
+      setProfileActionMsg(data.message || 'ঋণের তথ্য সফলভাবে সংশোধন হয়েছে।');
+      refreshAll();
+    } else {
+      setProfileActionMsg(data.error || 'ঋণ সংশোধন করা যায়নি।');
+    }
+  };
+
+  const handleDeleteLoan = async (loanId: number) => {
+    const res = await fetch(`/api/admin/loans/${loanId}`, {
+      method: 'DELETE',
+      headers: authHeaders,
+    });
+    const data = await res.json().catch(() => ({}));
+    setConfirmDeleteLoanId(null);
+    if (res.ok) {
+      setProfileActionMsg(data.message || 'ঋণটি স্থায়ীভাবে মুছে ফেলা হয়েছে।');
+      refreshAll();
+    } else {
+      setProfileActionMsg(data.error || 'ঋণটি মুছে ফেলা যায়নি।');
+    }
+  };
+
+  const handleSaveInstallmentEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingInstallment) return;
+    const res = await fetch(`/api/admin/installments/${editingInstallment.id}`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({
+        amount: Number(editingInstallment.amount),
+        paymentMethod: editingInstallment.paymentMethod,
+        paidAt: editingInstallment.paidAt,
+        notes: editingInstallment.notes,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setEditingInstallment(null);
+      setProfileActionMsg(data.message || 'কিস্তি সংশোধন করে ঋণের হিসাব সমন্বয় হয়েছে।');
+      refreshAll();
+    } else {
+      setProfileActionMsg(data.error || 'কিস্তি সংশোধন করা যায়নি।');
+    }
+  };
+
+  const handleDeleteInstallment = async (instId: number) => {
+    const res = await fetch(`/api/admin/installments/${instId}`, {
+      method: 'DELETE',
+      headers: authHeaders,
+    });
+    const data = await res.json().catch(() => ({}));
+    setConfirmDeleteInstallmentId(null);
+    if (res.ok) {
+      setProfileActionMsg(data.message || 'ভুল কিস্তি এন্ট্রি বাতিল ও ব্যালেন্স সমন্বয় হয়েছে।');
+      refreshAll();
+    } else {
+      setProfileActionMsg(data.error || 'কিস্তি বাতিল করা যায়নি।');
     }
   };
 
@@ -1069,7 +1251,79 @@ export function AdminConsole({
     });
     if (res.ok) {
       setNewOtherEntry({ ...newOtherEntry, description: '', amount: '' });
+      setLedgerActionMsg('নতুন আয়/ব্যয় এন্ট্রি যুক্ত হয়েছে।');
       refreshAll();
+    }
+  };
+
+  const handleSaveLedgerEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingLedgerRow) return;
+    const res = await fetch(`/api/admin/other-ledger/${editingLedgerRow.id}`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify({
+        entryMonth: editingLedgerRow.entryMonth,
+        description: editingLedgerRow.description,
+        amount: Number(editingLedgerRow.amount),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setEditingLedgerRow(null);
+      setLedgerActionMsg(data.message || 'হিসাব সংশোধন করা হয়েছে।');
+      refreshAll();
+    } else {
+      setLedgerActionMsg(data.error || 'সংশোধন করা যায়নি।');
+    }
+  };
+
+  const handleDeleteLedgerEntry = async (id: number) => {
+    const res = await fetch(`/api/admin/other-ledger/${id}`, {
+      method: 'DELETE',
+      headers: authHeaders,
+    });
+    const data = await res.json().catch(() => ({}));
+    setConfirmDeleteLedgerId(null);
+    if (res.ok) {
+      setLedgerActionMsg(data.message || 'ভুল এন্ট্রিটি মুছে ফেলা হয়েছে।');
+      refreshAll();
+    } else {
+      setLedgerActionMsg(data.error || 'মুছে ফেলা যায়নি।');
+    }
+  };
+
+  const handleSaveFounderSaving = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!founderSavingModal) return;
+    setSavingFounderRow(true);
+    try {
+      const url = founderSavingModal.id
+        ? `/api/admin/founder-savings/${founderSavingModal.id}`
+        : '/api/admin/founder-savings';
+      const method = founderSavingModal.id ? 'PATCH' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: authHeaders,
+        body: JSON.stringify({
+          month: founderSavingModal.month,
+          faysal: Number(founderSavingModal.faysal || 0),
+          noman: Number(founderSavingModal.noman || 0),
+          tajul: Number(founderSavingModal.tajul || 0),
+          ikbal: Number(founderSavingModal.ikbal || 0),
+          mikail: Number(founderSavingModal.mikail || 0),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setFounderSavingModal(null);
+        setLedgerActionMsg(data.message || 'উদ্যোক্তাদের মাসিক সঞ্চয় সংরক্ষিত হয়েছে।');
+        refreshAll();
+      } else {
+        setLedgerActionMsg(data.error || 'সঞ্চয় সংরক্ষণ করা যায়নি।');
+      }
+    } finally {
+      setSavingFounderRow(false);
     }
   };
 
@@ -2092,13 +2346,33 @@ export function AdminConsole({
                 </div>
               )}
 
+              {invActionMsg && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-[#0B5D38] flex items-center justify-between">
+                  <span>{invActionMsg}</span>
+                  <button type="button" onClick={() => setInvActionMsg('')} className="text-emerald-700">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {investors.map((inv) => (
                   <div key={inv.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
                     <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
                         <div className="relative shrink-0">
-                          <AvatarImg src={inv.photo_url} name={inv.full_name} sizeClass="w-12 h-12" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingInvTx(null);
+                              setInvActionMsg('');
+                              setDetailInvestor(inv);
+                            }}
+                            className="rounded-full focus:outline-none focus:ring-2 focus:ring-[#0B5D38]/30"
+                            title="উদ্যোক্তার সম্পূর্ণ প্রোফাইল ও হিস্ট্রি দেখুন"
+                          >
+                            <AvatarImg src={inv.photo_url} name={inv.full_name} sizeClass="w-12 h-12" />
+                          </button>
                           {['superadmin', 'admin'].includes(authUser.role) && (
                             <label
                               title="বিনিয়োগকারীর ছবি পরিবর্তন করুন"
@@ -2114,27 +2388,37 @@ export function AdminConsole({
                             </label>
                           )}
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <div className="text-xs font-mono text-slate-500">
                             {inv.investor_code} · @{inv.username}
                           </div>
-                          <h3 className="text-base font-bold text-slate-900">{inv.full_name}</h3>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingInvTx(null);
+                              setInvActionMsg('');
+                              setDetailInvestor(inv);
+                            }}
+                            className="text-base font-bold text-slate-900 hover:text-[#0B5D38] hover:underline text-left truncate block max-w-full"
+                          >
+                            {inv.full_name}
+                          </button>
                           <div className="text-xs text-slate-500">
                             {inv.father_name ? `পিতা: ${inv.father_name}` : ''}
                             {inv.nid ? ` · NID: ${toBanglaDigits(inv.nid)}` : ''}
                           </div>
-                          <div className="text-xs text-slate-500">
+                          <div className="text-xs text-slate-500 truncate">
                             {inv.phone ? toBanglaDigits(inv.phone) : 'ফোন যুক্ত হয়নি'} ·{' '}
                             {inv.email || 'ইমেইল যুক্ত হয়নি'}
                           </div>
                         </div>
                       </div>
-                      <span className="font-mono text-sm font-bold text-[#0B5D38]">
+                      <span className="font-mono text-sm font-bold text-[#0B5D38] shrink-0">
                         {toBanglaDigits(inv.share_percent)}% শেয়ার
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-2 pt-3 border-t border-slate-200 text-xs">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-slate-200 text-xs">
                       <div>
                         <div className="text-slate-500">প্রাথমিক মূলধন</div>
                         <div className="font-mono tabular-nums font-semibold text-slate-800 mt-0.5">
@@ -2161,33 +2445,50 @@ export function AdminConsole({
                       </div>
                     </div>
 
-                    {['superadmin', 'admin'].includes(authUser.role) && (
-                      <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-200">
-                        <button
-                          type="button"
-                          onClick={() => setInvTxTarget(inv)}
-                          className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
-                        >
-                          মূলধন / লভ্যাংশ এন্ট্রি
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openEditInvestor(inv)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          প্রোফাইল ও ছবি
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleResetInvestorCreds(inv)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
-                        >
-                          <KeyRound className="w-3.5 h-3.5" />
-                          {inv.hasPassword ? 'পাসওয়ার্ড রিসেট' : 'পাসওয়ার্ড তৈরি করুন'}
-                        </button>
-                      </div>
-                    )}
+                    <div className="flex flex-wrap gap-2 pt-3 border-t border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingInvTx(null);
+                          setInvActionMsg('');
+                          setDetailInvestor(inv);
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#0B5D38] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        প্রোফাইল ও হিস্ট্রি
+                      </button>
+                      {['superadmin', 'admin'].includes(authUser.role) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInvTxForm({ txType: 'savings', amount: '2000', note: 'মাসিক সঞ্চয় জমা' });
+                              setInvTxTarget(inv);
+                            }}
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                          >
+                            + সঞ্চয় / মূলধন
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditInvestor(inv)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            এডিট ও ছবি
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleResetInvestorCreds(inv)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            {inv.hasPassword ? 'পাসওয়ার্ড' : 'পাসওয়ার্ড সেট'}
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -2197,6 +2498,15 @@ export function AdminConsole({
           {/* TAB 4.5: OTHER INCOME / EXPENSE & FOUNDER SAVINGS LEDGER (Visible to Admin, Staff, Viewer, Superadmin) */}
           {activeTab === 'ledger' && otherLedger && overview && (
             <div className="space-y-6">
+              {ledgerActionMsg && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-[#0B5D38] flex items-center justify-between">
+                  <span>{ledgerActionMsg}</span>
+                  <button type="button" onClick={() => setLedgerActionMsg('')} className="text-emerald-700">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 {/* Loan Charge Rules & Forecast */}
                 <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
@@ -2234,13 +2544,36 @@ export function AdminConsole({
                   </div>
                 </div>
 
-                {/* 22-Month Founder Savings Matrix */}
+                {/* Founder Monthly Savings Matrix */}
                 <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-                  <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900">উদ্যোক্তাদের মাসিক সঞ্চয় হিসাব (ফেব্রু ২০২৫ – নভে ২০২৬)</h3>
-                    <span className="font-mono tabular-nums text-xs font-bold text-[#0B5D38]">
-                      মোট: {formatBDT(overview.summary.totalSavings || 211000)}
-                    </span>
+                  <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        উদ্যোক্তাদের মাসিক সঞ্চয় হিসাব ({toBanglaDigits(otherLedger.founderMonthlySavings.length)} মাস)
+                      </h3>
+                      <div className="font-mono tabular-nums text-xs font-bold text-[#0B5D38]">
+                        মোট সঞ্চয়: {formatBDT(overview.summary.totalSavings || 211000)}
+                      </div>
+                    </div>
+                    {isAdminAccess && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFounderSavingModal({
+                            month: '',
+                            faysal: '2000',
+                            noman: '2000',
+                            tajul: '2000',
+                            ikbal: '2000',
+                            mikail: '2000',
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        নতুন মাসের সঞ্চয় জমা
+                      </button>
+                    )}
                   </div>
                   <div className="overflow-x-auto max-h-80">
                     <table className="w-full text-xs text-right">
@@ -2252,17 +2585,40 @@ export function AdminConsole({
                           <th className="px-3 py-2">তাজুল</th>
                           <th className="px-3 py-2">ইকবাল</th>
                           <th className="px-3 py-2">মিকাইল</th>
+                          {isAdminAccess && <th className="px-3 py-2 text-center">সংশোধন</th>}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
                         {otherLedger.founderMonthlySavings.map((row) => (
-                          <tr key={row.month} className="hover:bg-slate-50">
+                          <tr key={row.id || row.month} className="hover:bg-slate-50">
                             <td className="px-3 py-1.5 text-left font-sans text-slate-700">{row.month}</td>
                             <td className="px-3 py-1.5">{formatBDT(row.faysal)}</td>
                             <td className="px-3 py-1.5">{formatBDT(row.noman)}</td>
                             <td className="px-3 py-1.5">{formatBDT(row.tajul)}</td>
                             <td className="px-3 py-1.5">{formatBDT(row.ikbal)}</td>
                             <td className="px-3 py-1.5">{formatBDT(row.mikail)}</td>
+                            {isAdminAccess && (
+                              <td className="px-3 py-1.5 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setFounderSavingModal({
+                                      id: row.id,
+                                      month: row.month,
+                                      faysal: String(row.faysal),
+                                      noman: String(row.noman),
+                                      tajul: String(row.tajul),
+                                      ikbal: String(row.ikbal),
+                                      mikail: String(row.mikail),
+                                    })
+                                  }
+                                  className="p-1 text-slate-500 hover:text-[#0B5D38]"
+                                  title="এই মাসের সঞ্চয় সংশোধন করুন"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         ))}
                       </tbody>
@@ -2325,13 +2681,16 @@ export function AdminConsole({
                 </form>
               )}
 
-              {/* Other Income vs Expense Searchable Ledger */}
+              {/* Other Income vs Expense Searchable Ledger with Mistake Correction */}
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 p-1 bg-slate-100 rounded-lg text-xs">
                     <button
                       type="button"
-                      onClick={() => setLedgerView('income')}
+                      onClick={() => {
+                        setLedgerView('income');
+                        setEditingLedgerRow(null);
+                      }}
                       className={`px-3 py-1.5 rounded-md font-semibold ${
                         ledgerView === 'income' ? 'bg-white text-[#0B5D38] shadow-xs' : 'text-slate-600'
                       }`}
@@ -2340,7 +2699,10 @@ export function AdminConsole({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setLedgerView('expense')}
+                      onClick={() => {
+                        setLedgerView('expense');
+                        setEditingLedgerRow(null);
+                      }}
                       className={`px-3 py-1.5 rounded-md font-semibold ${
                         ledgerView === 'expense' ? 'bg-white text-red-700 shadow-xs' : 'text-slate-600'
                       }`}
@@ -2365,6 +2727,7 @@ export function AdminConsole({
                         <th className="px-4 py-2.5">মাস</th>
                         <th className="px-4 py-2.5">বিবরণ</th>
                         <th className="px-4 py-2.5 text-right">পরিমাণ</th>
+                        {isAdminAccess && <th className="px-4 py-2.5 text-right">সংশোধন</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -2375,20 +2738,126 @@ export function AdminConsole({
                             item.description.toLowerCase().includes(ledgerSearch.toLowerCase()) ||
                             item.entry_month.toLowerCase().includes(ledgerSearch.toLowerCase())
                         )
-                        .map((item) => (
-                          <tr key={item.id} className="hover:bg-slate-50">
-                            <td className="px-4 py-2 font-mono text-slate-500">#{toBanglaDigits(item.serial_no)}</td>
-                            <td className="px-4 py-2 text-slate-600">{item.entry_month}</td>
-                            <td className="px-4 py-2 font-medium text-slate-900">{item.description}</td>
-                            <td
-                              className={`px-4 py-2 text-right font-mono tabular-nums font-semibold ${
-                                ledgerView === 'income' ? 'text-[#0B5D38]' : 'text-red-700'
-                              }`}
-                            >
-                              {formatBDT(item.amount)}
-                            </td>
-                          </tr>
-                        ))}
+                        .map((item) => {
+                          const isEditing = editingLedgerRow?.id === item.id;
+                          return (
+                            <tr key={item.id} className="hover:bg-slate-50">
+                              <td className="px-4 py-2 font-mono text-slate-500">#{toBanglaDigits(item.serial_no)}</td>
+                              <td className="px-4 py-2 text-slate-600">
+                                {isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={editingLedgerRow.entryMonth}
+                                    onChange={(e) =>
+                                      setEditingLedgerRow({ ...editingLedgerRow, entryMonth: e.target.value })
+                                    }
+                                    className="w-28 px-2 py-1 bg-white border border-slate-300 rounded text-xs"
+                                  />
+                                ) : (
+                                  item.entry_month
+                                )}
+                              </td>
+                              <td className="px-4 py-2 font-medium text-slate-900">
+                                {isEditing ? (
+                                  <input
+                                    type="text"
+                                    value={editingLedgerRow.description}
+                                    onChange={(e) =>
+                                      setEditingLedgerRow({ ...editingLedgerRow, description: e.target.value })
+                                    }
+                                    className="w-full min-w-[160px] px-2 py-1 bg-white border border-slate-300 rounded text-xs"
+                                  />
+                                ) : (
+                                  item.description
+                                )}
+                              </td>
+                              <td
+                                className={`px-4 py-2 text-right font-mono tabular-nums font-semibold ${
+                                  ledgerView === 'income' ? 'text-[#0B5D38]' : 'text-red-700'
+                                }`}
+                              >
+                                {isEditing ? (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    value={editingLedgerRow.amount}
+                                    onChange={(e) =>
+                                      setEditingLedgerRow({ ...editingLedgerRow, amount: e.target.value })
+                                    }
+                                    className="w-24 px-2 py-1 bg-white border border-slate-300 rounded text-xs text-right font-mono"
+                                  />
+                                ) : (
+                                  formatBDT(item.amount)
+                                )}
+                              </td>
+                              {isAdminAccess && (
+                                <td className="px-4 py-2 text-right whitespace-nowrap">
+                                  {isEditing ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={handleSaveLedgerEdit}
+                                        className="px-2 py-1 bg-[#0B5D38] text-white rounded text-[11px] font-semibold"
+                                      >
+                                        সংরক্ষণ
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingLedgerRow(null)}
+                                        className="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[11px]"
+                                      >
+                                        বাতিল
+                                      </button>
+                                    </div>
+                                  ) : confirmDeleteLedgerId === item.id ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteLedgerEntry(item.id)}
+                                        className="px-2 py-1 bg-red-600 text-white rounded text-[11px] font-semibold"
+                                      >
+                                        নিশ্চিত?
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteLedgerId(null)}
+                                        className="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[11px]"
+                                      >
+                                        না
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingLedgerRow({
+                                            id: item.id,
+                                            entryMonth: item.entry_month,
+                                            description: item.description,
+                                            amount: String(item.amount),
+                                          })
+                                        }
+                                        className="p-1 text-slate-500 hover:text-[#0B5D38]"
+                                        title="সংশোধন করুন"
+                                      >
+                                        <Edit3 className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteLedgerId(item.id)}
+                                        className="p-1 text-slate-400 hover:text-red-600"
+                                        title="ভুল এন্ট্রি মুছুন"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
                     </tbody>
                   </table>
                 </div>
@@ -2611,7 +3080,7 @@ export function AdminConsole({
                       alt="সূর্যোদয়"
                       className="h-12 object-contain mb-1.5"
                     />
-                    <div className="text-xs text-slate-600">নতুন দিনের স্বপ্ন, আপনার পাশে আমরা · বন্দর, নারায়ণগঞ্জ-১৪১০</div>
+                    <div className="text-xs text-slate-600">নতুন দিনের স্বপ্ন, আপনার পাশে আমরা · বন্দর, নারায়ণগঞ্জ-১৪০০</div>
                   </div>
                   <div className="text-right text-xs text-slate-600">
                     <div className="text-sm font-bold text-slate-900">সমন্বিত আর্থিক বিবরণী ও রিকভারি প্রতিবেদন</div>
@@ -2924,7 +3393,7 @@ export function AdminConsole({
                 <div className="pt-6 mt-4 border-t border-slate-200 flex items-end justify-between gap-4">
                   <div className="space-y-4 text-xs text-slate-600">
                     <div>
-                      <div className="font-semibold text-slate-800">সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প · বন্দর, নারায়ণগঞ্জ-১৪১০</div>
+                      <div className="font-semibold text-slate-800">সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প · বন্দর, নারায়ণগঞ্জ-১৪০০</div>
                       <div className="text-[11px] text-slate-500">
                         প্রস্তুতকারক: {authUser.fullName} · স্বয়ংক্রিয় ERP প্রতিবেদন
                       </div>
@@ -3780,7 +4249,7 @@ export function AdminConsole({
                       className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">বিকাশ মার্চেন্ট</label>
                       <input
@@ -3808,6 +4277,89 @@ export function AdminConsole({
                         }
                         className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
                       />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">রকেট নম্বর</label>
+                      <input
+                        type="text"
+                        value={cmsContent.contact.rocketMerchant || ''}
+                        onChange={(e) =>
+                          setCmsContent({
+                            ...cmsContent,
+                            contact: { ...cmsContent.contact, rocketMerchant: e.target.value },
+                          })
+                        }
+                        placeholder="01972-807001-5"
+                        className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">ব্যাংক অ্যাকাউন্ট বিবরণ</label>
+                    <input
+                      type="text"
+                      value={cmsContent.contact.bankDetails || ''}
+                      onChange={(e) =>
+                        setCmsContent({
+                          ...cmsContent,
+                          contact: { ...cmsContent.contact, bankDetails: e.target.value },
+                        })
+                      }
+                      placeholder="সোনালী ব্যাংক, বন্দর শাখা · হিসাব নং: ..."
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">বাংলা QR মার্চেন্ট আইডি</label>
+                    <input
+                      type="text"
+                      value={cmsContent.contact.banglaQrMerchant || ''}
+                      onChange={(e) =>
+                        setCmsContent({
+                          ...cmsContent,
+                          contact: { ...cmsContent.contact, banglaQrMerchant: e.target.value },
+                        })
+                      }
+                      placeholder="SURJODOY-BD-1400"
+                      className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">নিজস্ব বাংলা QR ছবি (ঐচ্ছিক)</label>
+                    <div className="flex gap-2">
+                      <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer">
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        {cmsContent.contact.banglaQrImageUrl ? 'QR ছবি পরিবর্তন করুন' : 'QR কোড ছবি আপলোড'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            readImageFileToDataUrl(f, (dataUrl) =>
+                              setCmsContent({
+                                ...cmsContent,
+                                contact: { ...cmsContent.contact, banglaQrImageUrl: dataUrl },
+                              })
+                            );
+                          }}
+                        />
+                      </label>
+                      {cmsContent.contact.banglaQrImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCmsContent({
+                              ...cmsContent,
+                              contact: { ...cmsContent.contact, banglaQrImageUrl: '' },
+                            })
+                          }
+                          className="px-3 py-2 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 rounded-lg"
+                        >
+                          সরান
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -4309,8 +4861,10 @@ export function AdminConsole({
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-200">
-                <div className="font-semibold text-slate-800 mb-2">প্রাথমিক ঋণ তথ্য (ঐচ্ছিক, ০ দিলে শুধু সদস্য তৈরি হবে)</div>
+              <div className="pt-3 border-t border-slate-200 space-y-2">
+                <div className="font-semibold text-slate-800">
+                  প্রাথমিক ঋণ তথ্য (নিয়ম: প্রতিটি ঋণ ১২ মাসের কিস্তিতে; ০ দিলে শুধু সদস্য তৈরি হবে)
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
                     <label className="block text-slate-600 mb-1">আসল টাকা</label>
@@ -4331,9 +4885,10 @@ export function AdminConsole({
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-600 mb-1">কিস্তি সংখ্যা</label>
+                    <label className="block text-slate-600 mb-1">কিস্তি সংখ্যা (১২ মাস)</label>
                     <input
                       type="number"
+                      min={1}
                       value={newMember.totalInstallments}
                       onChange={(e) => setNewMember({ ...newMember, totalInstallments: e.target.value })}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
@@ -4346,12 +4901,27 @@ export function AdminConsole({
                       onChange={(e) => setNewMember({ ...newMember, frequency: e.target.value })}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
                     >
+                      <option value="monthly">মাসিক (১২ মাস)</option>
                       <option value="weekly">সাপ্তাহিক</option>
-                      <option value="monthly">মাসিক</option>
                       <option value="daily">দৈনিক</option>
                     </select>
                   </div>
                 </div>
+                {Number(newMember.principalAmount) > 0 && Number(newMember.totalInstallments) > 0 && (() => {
+                  const p = Number(newMember.principalAmount);
+                  const r = Number(newMember.interestRate || 0);
+                  const n = Math.max(1, Number(newMember.totalInstallments));
+                  const total = Math.round(p * (1 + r / 100));
+                  const per = Math.round(total / n);
+                  return (
+                    <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-[#0B5D38] font-mono tabular-nums flex flex-wrap justify-between gap-2">
+                      <span>মোট প্রদেয়: {formatBDT(total)}</span>
+                      <span>
+                        প্রতি কিস্তি ({toBanglaDigits(n)}টি): <strong>{formatBDT(per)}</strong>
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
 
               <button
@@ -4368,8 +4938,8 @@ export function AdminConsole({
       {/* Collect Installment Modal */}
       {collectTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md overflow-hidden shadow-xl">
-            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">কিস্তি আদায় এন্ট্রি</h3>
                 <p className="text-xs text-slate-500">
@@ -4380,7 +4950,7 @@ export function AdminConsole({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleCollectInstallment} className="p-5 space-y-4 text-xs">
+            <form onSubmit={handleCollectInstallment} className="p-5 space-y-4 text-xs overflow-y-auto">
               <div>
                 <label className="block text-slate-700 font-medium mb-1">আদায়কৃত টাকা (৳)</label>
                 <input
@@ -4403,7 +4973,9 @@ export function AdminConsole({
                     <option value="cash">নগদ (Cash)</option>
                     <option value="bkash">বিকাশ</option>
                     <option value="nagad">নগদ (Nagad)</option>
+                    <option value="rocket">রকেট</option>
                     <option value="bank">ব্যাংক</option>
+                    <option value="bangla_qr">বাংলা QR</option>
                   </select>
                 </div>
                 <div>
@@ -4440,14 +5012,17 @@ export function AdminConsole({
       {/* Issue Loan Modal */}
       {issueLoanMember && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md overflow-hidden shadow-xl">
-            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">নতুন ঋণ ইস্যু — {issueLoanMember.name}</h3>
+          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">নতুন ঋণ ইস্যু — {issueLoanMember.name}</h3>
+                <p className="text-[11px] text-slate-500">নিয়ম অনুযায়ী ১২ মাসের মাসিক কিস্তি নির্ধারিত</p>
+              </div>
               <button type="button" onClick={() => setIssueLoanMember(null)} className="p-1 text-slate-500">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleIssueLoan} className="p-5 space-y-3 text-xs">
+            <form onSubmit={handleIssueLoan} className="p-5 space-y-3 text-xs overflow-y-auto">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-600 mb-1">মূল ঋণ (৳)</label>
@@ -4470,10 +5045,11 @@ export function AdminConsole({
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-600 mb-1">মোট কিস্তি সংখ্যা</label>
+                  <label className="block text-slate-600 mb-1">মোট কিস্তি সংখ্যা (১২ মাস)</label>
                   <input
                     type="number"
                     required
+                    min={1}
                     value={newLoanForm.totalInstallments}
                     onChange={(e) => setNewLoanForm({ ...newLoanForm, totalInstallments: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
@@ -4486,12 +5062,27 @@ export function AdminConsole({
                     onChange={(e) => setNewLoanForm({ ...newLoanForm, frequency: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
                   >
+                    <option value="monthly">মাসিক (১২ মাস)</option>
                     <option value="weekly">সাপ্তাহিক</option>
-                    <option value="monthly">মাসিক</option>
                     <option value="daily">দৈনিক</option>
                   </select>
                 </div>
               </div>
+              {Number(newLoanForm.principalAmount) > 0 && Number(newLoanForm.totalInstallments) > 0 && (() => {
+                const p = Number(newLoanForm.principalAmount);
+                const r = Number(newLoanForm.interestRate || 0);
+                const n = Math.max(1, Number(newLoanForm.totalInstallments));
+                const total = Math.round(p * (1 + r / 100));
+                const per = Math.round(total / n);
+                return (
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-[#0B5D38] font-mono tabular-nums flex justify-between">
+                    <span>মোট প্রদেয়: {formatBDT(total)}</span>
+                    <span>
+                      প্রতি কিস্তি: <strong>{formatBDT(per)}</strong>
+                    </span>
+                  </div>
+                );
+              })()}
               <div>
                 <label className="block text-slate-600 mb-1">ঋণের উদ্দেশ্য</label>
                 <input
@@ -4735,6 +5326,7 @@ export function AdminConsole({
                   onChange={(e) => setInvTxForm({ ...invTxForm, txType: e.target.value as typeof invTxForm.txType })}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
                 >
+                  <option value="savings">মাসিক সঞ্চয় জমা</option>
                   <option value="deposit">নতুন মূলধন জমা</option>
                   <option value="profit">লভ্যাংশ বণ্টন</option>
                   <option value="withdrawal">লভ্যাংশ উত্তোলন</option>
@@ -5118,38 +5710,203 @@ export function AdminConsole({
                                 শুরু: {formatBanglaDate(loan.start_date)}
                               </span>
                             </div>
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`px-2 py-0.5 text-[11px] font-semibold rounded ${
-                                  loan.status === 'closed'
-                                    ? 'bg-emerald-50 text-[#0B5D38]'
-                                    : loan.status === 'overdue'
-                                    ? 'bg-red-50 text-red-700'
-                                    : 'bg-sky-50 text-sky-800'
-                                }`}
-                              >
-                                {loan.status === 'closed'
-                                  ? 'সম্পূর্ণ পরিশোধিত'
-                                  : loan.status === 'overdue'
-                                  ? 'বকেয়া / বিলম্বিত'
-                                  : 'চলমান ঋণ'}
-                              </span>
-                              {canMutate && loan.status !== 'closed' && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setCollectTarget({ member: detailMember, loan });
-                                    setCollectAmount(String(loan.installment_amount));
-                                    setCollectTrxId('');
-                                    setCollectNotes('');
-                                  }}
-                                  className="px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-md"
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`px-2 py-0.5 text-[11px] font-semibold rounded ${
+                                    loan.status === 'closed'
+                                      ? 'bg-emerald-50 text-[#0B5D38]'
+                                      : loan.status === 'overdue'
+                                      ? 'bg-red-50 text-red-700'
+                                      : 'bg-sky-50 text-sky-800'
+                                  }`}
                                 >
-                                  + কিস্তি আদায়
-                                </button>
-                              )}
+                                  {loan.status === 'closed'
+                                    ? 'সম্পূর্ণ পরিশোধিত'
+                                    : loan.status === 'overdue'
+                                    ? 'বকেয়া / বিলম্বিত'
+                                    : 'চলমান ঋণ'}
+                                </span>
+                                {canMutate && loan.status !== 'closed' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCollectTarget({ member: detailMember, loan });
+                                      setCollectAmount(String(loan.installment_amount));
+                                      setCollectTrxId('');
+                                      setCollectNotes('');
+                                    }}
+                                    className="px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-md"
+                                  >
+                                    + কিস্তি আদায়
+                                  </button>
+                                )}
+                                {isAdminAccess && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingLoan(
+                                          editingLoan?.id === loan.id
+                                            ? null
+                                            : {
+                                                id: loan.id,
+                                                principalAmount: String(loan.principal_amount),
+                                                interestRate: String(loan.interest_rate),
+                                                totalInstallments: String(loan.total_installments),
+                                                frequency: loan.frequency,
+                                                purpose: loan.purpose || '',
+                                                notes: loan.notes || '',
+                                                nextDueDate: (loan.next_due_date || '').slice(0, 10),
+                                                status: loan.status,
+                                              }
+                                        )
+                                      }
+                                      className="p-1.5 text-slate-500 hover:text-[#0B5D38] bg-slate-100 rounded-md"
+                                      title="ঋণ সংশোধন করুন"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                    </button>
+                                    {confirmDeleteLoanId === loan.id ? (
+                                      <div className="inline-flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteLoan(loan.id)}
+                                          className="px-2 py-1 text-[11px] font-semibold bg-red-600 text-white rounded"
+                                        >
+                                          নিশ্চিত মুছুন?
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteLoanId(null)}
+                                          className="px-2 py-1 text-[11px] bg-slate-200 text-slate-700 rounded"
+                                        >
+                                          না
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteLoanId(loan.id)}
+                                        className="p-1.5 text-slate-400 hover:text-red-600 bg-slate-100 rounded-md"
+                                        title="ভুল ঋণ এন্ট্রি মুছুন"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
                             </div>
-                          </div>
+
+                            {/* Inline Loan Mistake-Correction Form */}
+                            {editingLoan?.id === loan.id && (
+                              <form
+                                onSubmit={handleSaveLoanEdit}
+                                className="p-3 bg-slate-50 border border-slate-300 rounded-lg space-y-2.5 text-xs"
+                              >
+                                <div className="font-bold text-slate-800">ঋণ সংশোধন — {loan.loan_code}</div>
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                  <div>
+                                    <label className="block text-[11px] text-slate-600 mb-0.5">আসল টাকা (৳)</label>
+                                    <input
+                                      type="number"
+                                      required
+                                      value={editingLoan.principalAmount}
+                                      onChange={(e) => setEditingLoan({ ...editingLoan, principalAmount: e.target.value })}
+                                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] text-slate-600 mb-0.5">সার্ভিস চার্জ (%)</label>
+                                    <input
+                                      type="number"
+                                      required
+                                      value={editingLoan.interestRate}
+                                      onChange={(e) => setEditingLoan({ ...editingLoan, interestRate: e.target.value })}
+                                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] text-slate-600 mb-0.5">মোট কিস্তি</label>
+                                    <input
+                                      type="number"
+                                      required
+                                      min={1}
+                                      value={editingLoan.totalInstallments}
+                                      onChange={(e) => setEditingLoan({ ...editingLoan, totalInstallments: e.target.value })}
+                                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] text-slate-600 mb-0.5">কিস্তির ধরন</label>
+                                    <select
+                                      value={editingLoan.frequency}
+                                      onChange={(e) =>
+                                        setEditingLoan({
+                                          ...editingLoan,
+                                          frequency: e.target.value as 'weekly' | 'monthly' | 'daily',
+                                        })
+                                      }
+                                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded"
+                                    >
+                                      <option value="monthly">মাসিক</option>
+                                      <option value="weekly">সাপ্তাহিক</option>
+                                      <option value="daily">দৈনিক</option>
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] text-slate-600 mb-0.5">অবস্থা</label>
+                                    <select
+                                      value={editingLoan.status}
+                                      onChange={(e) =>
+                                        setEditingLoan({
+                                          ...editingLoan,
+                                          status: e.target.value as 'active' | 'closed' | 'overdue',
+                                        })
+                                      }
+                                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded"
+                                    >
+                                      <option value="active">চলমান</option>
+                                      <option value="overdue">বকেয়া / বিলম্বিত</option>
+                                      <option value="closed">পরিশোধিত</option>
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] text-slate-600 mb-0.5">পরবর্তী তারিখ</label>
+                                    <input
+                                      type="date"
+                                      value={editingLoan.nextDueDate}
+                                      onChange={(e) => setEditingLoan({ ...editingLoan, nextDueDate: e.target.value })}
+                                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded font-mono"
+                                    />
+                                  </div>
+                                  <div className="col-span-2">
+                                    <label className="block text-[11px] text-slate-600 mb-0.5">মন্তব্য</label>
+                                    <input
+                                      type="text"
+                                      value={editingLoan.notes}
+                                      onChange={(e) => setEditingLoan({ ...editingLoan, notes: e.target.value })}
+                                      className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded"
+                                    />
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="submit"
+                                    className="px-3 py-1.5 bg-[#0B5D38] text-white font-semibold rounded"
+                                  >
+                                    সংশোধন সংরক্ষণ করুন
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingLoan(null)}
+                                    className="px-3 py-1.5 bg-slate-200 text-slate-700 rounded"
+                                  >
+                                    বাতিল
+                                  </button>
+                                </div>
+                              </form>
+                            )}
 
                           <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                             <div
@@ -5218,7 +5975,7 @@ export function AdminConsole({
                   )}
                 </div>
 
-                {/* Loan-Filtered Installment Breakdown */}
+                {/* Loan-Filtered Installment Breakdown with Edit / Reverse */}
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="font-bold text-slate-900">
@@ -5254,15 +6011,15 @@ export function AdminConsole({
                       </div>
                     )}
                   </div>
-                  <div className="border border-slate-200 rounded-lg overflow-hidden">
+                  <div className="border border-slate-200 rounded-lg overflow-x-auto">
                     <table className="w-full text-left">
                       <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                         <tr>
                           <th className="px-3 py-2">কিস্তি</th>
                           <th className="px-3 py-2">তারিখ</th>
-                          <th className="px-3 py-2">রসিদ</th>
+                          <th className="px-3 py-2">মাধ্যম / রসিদ</th>
                           <th className="px-3 py-2 text-right">টাকা</th>
-                          <th className="px-3 py-2 text-right">প্রিন্ট</th>
+                          <th className="px-3 py-2 text-right">কার্যক্রম</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -5275,34 +6032,161 @@ export function AdminConsole({
                         ) : (
                           filteredInsts.map((ins) => {
                             const matchedLoan = memberLoans.find((l) => l.id === ins.loan_id);
+                            const isEditingIns = editingInstallment?.id === ins.id;
                             return (
                               <tr key={ins.id} className="hover:bg-slate-50">
                                 <td className="px-3 py-1.5 font-mono">
                                   {matchedLoan ? `${matchedLoan.loan_code} · ` : ''}
                                   {toBanglaDigits(ins.installment_no)} নং
                                 </td>
-                                <td className="px-3 py-1.5">{formatBanglaDate(ins.paid_at)}</td>
-                                <td className="px-3 py-1.5 font-mono text-slate-500">{ins.receipt_no}</td>
-                                <td className="px-3 py-1.5 text-right font-mono tabular-nums font-semibold text-[#0B5D38]">
-                                  {formatBDT(ins.amount)}
+                                <td className="px-3 py-1.5">
+                                  {isEditingIns ? (
+                                    <input
+                                      type="date"
+                                      value={editingInstallment.paidAt}
+                                      onChange={(e) =>
+                                        setEditingInstallment({ ...editingInstallment, paidAt: e.target.value })
+                                      }
+                                      className="px-2 py-1 bg-white border border-slate-300 rounded font-mono text-[11px]"
+                                    />
+                                  ) : (
+                                    formatBanglaDate(ins.paid_at)
+                                  )}
                                 </td>
-                                <td className="px-3 py-1.5 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPrintData({
-                                        member: detailMember,
-                                        loan: matchedLoan || primaryLoan,
-                                        allLoans: memberLoans,
-                                        installment: ins,
-                                        allInstallments: allInsts,
-                                      })
-                                    }
-                                    className="p-1 text-slate-500 hover:text-[#0B5D38]"
-                                    title="এই কিস্তির রসিদ প্রিন্ট"
-                                  >
-                                    <Printer className="w-3.5 h-3.5" />
-                                  </button>
+                                <td className="px-3 py-1.5 font-mono text-slate-500">
+                                  {isEditingIns ? (
+                                    <div className="flex flex-col gap-1">
+                                      <select
+                                        value={editingInstallment.paymentMethod}
+                                        onChange={(e) =>
+                                          setEditingInstallment({
+                                            ...editingInstallment,
+                                            paymentMethod: e.target.value as typeof editingInstallment.paymentMethod,
+                                          })
+                                        }
+                                        className="px-2 py-1 bg-white border border-slate-300 rounded text-[11px] font-sans"
+                                      >
+                                        <option value="cash">নগদ</option>
+                                        <option value="bkash">বিকাশ</option>
+                                        <option value="nagad">নগদ (Nagad)</option>
+                                        <option value="rocket">রকেট</option>
+                                        <option value="bank">ব্যাংক</option>
+                                        <option value="bangla_qr">বাংলা QR</option>
+                                      </select>
+                                      <input
+                                        type="text"
+                                        placeholder="মন্তব্য"
+                                        value={editingInstallment.notes}
+                                        onChange={(e) =>
+                                          setEditingInstallment({ ...editingInstallment, notes: e.target.value })
+                                        }
+                                        className="px-2 py-1 bg-white border border-slate-300 rounded text-[11px] font-sans"
+                                      />
+                                    </div>
+                                  ) : (
+                                    <span>
+                                      {ins.receipt_no} · {ins.payment_method.toUpperCase()}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-1.5 text-right font-mono tabular-nums font-semibold text-[#0B5D38]">
+                                  {isEditingIns ? (
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      value={editingInstallment.amount}
+                                      onChange={(e) =>
+                                        setEditingInstallment({ ...editingInstallment, amount: e.target.value })
+                                      }
+                                      className="w-24 px-2 py-1 bg-white border border-slate-300 rounded text-right font-mono text-[11px]"
+                                    />
+                                  ) : (
+                                    formatBDT(ins.amount)
+                                  )}
+                                </td>
+                                <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                                  {isEditingIns ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={handleSaveInstallmentEdit}
+                                        className="px-2 py-1 bg-[#0B5D38] text-white rounded text-[11px] font-semibold"
+                                      >
+                                        সংরক্ষণ
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingInstallment(null)}
+                                        className="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[11px]"
+                                      >
+                                        বাতিল
+                                      </button>
+                                    </div>
+                                  ) : confirmDeleteInstallmentId === ins.id ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteInstallment(ins.id)}
+                                        className="px-2 py-1 bg-red-600 text-white rounded text-[11px] font-semibold"
+                                      >
+                                        রিভার্স?
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteInstallmentId(null)}
+                                        className="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[11px]"
+                                      >
+                                        না
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPrintData({
+                                            member: detailMember,
+                                            loan: matchedLoan || primaryLoan,
+                                            allLoans: memberLoans,
+                                            installment: ins,
+                                            allInstallments: allInsts,
+                                          })
+                                        }
+                                        className="p-1 text-slate-500 hover:text-[#0B5D38]"
+                                        title="এই কিস্তির রসিদ প্রিন্ট"
+                                      >
+                                        <Printer className="w-3.5 h-3.5" />
+                                      </button>
+                                      {isAdminAccess && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setEditingInstallment({
+                                                id: ins.id,
+                                                amount: String(ins.amount),
+                                                paymentMethod: ins.payment_method,
+                                                paidAt: (ins.paid_at || '').slice(0, 10),
+                                                notes: ins.notes || '',
+                                              })
+                                            }
+                                            className="p-1 text-slate-500 hover:text-[#0B5D38]"
+                                            title="ভুল কিস্তি সংশোধন করুন"
+                                          >
+                                            <Edit3 className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirmDeleteInstallmentId(ins.id)}
+                                            className="p-1 text-slate-400 hover:text-red-600"
+                                            title="কিস্তি বাতিল/রিভার্স করুন"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -5318,7 +6202,438 @@ export function AdminConsole({
         );
       })()}
 
-      {printData && <PrintModal data={printData} onClose={() => setPrintData(null)} />}
+      {/* Founder Monthly Savings Add / Edit Modal */}
+      {founderSavingModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+              <h3 className="text-base font-bold text-slate-900">
+                {founderSavingModal.id ? 'মাসিক সঞ্চয় সংশোধন' : 'নতুন মাসের উদ্যোক্তা সঞ্চয় জমা'}
+              </h3>
+              <button type="button" onClick={() => setFounderSavingModal(null)} className="p-1 text-slate-500">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveFounderSaving} className="p-5 space-y-3 text-xs overflow-y-auto">
+              <div>
+                <label className="block text-slate-600 mb-1">মাসের নাম *</label>
+                <input
+                  type="text"
+                  required
+                  value={founderSavingModal.month}
+                  onChange={(e) => setFounderSavingModal({ ...founderSavingModal, month: e.target.value })}
+                  placeholder="যেমন: ডিসেম্বর ২০২৬ অথবা Dec-26"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-600 mb-1">ফয়সাল (৳)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={founderSavingModal.faysal}
+                    onChange={(e) => setFounderSavingModal({ ...founderSavingModal, faysal: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">নোমান (৳)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={founderSavingModal.noman}
+                    onChange={(e) => setFounderSavingModal({ ...founderSavingModal, noman: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">তাজুল (৳)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={founderSavingModal.tajul}
+                    onChange={(e) => setFounderSavingModal({ ...founderSavingModal, tajul: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">ইকবাল (৳)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={founderSavingModal.ikbal}
+                    onChange={(e) => setFounderSavingModal({ ...founderSavingModal, ikbal: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-slate-600 mb-1">মিকাইল (৳)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={founderSavingModal.mikail}
+                    onChange={(e) => setFounderSavingModal({ ...founderSavingModal, mikail: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={savingFounderRow}
+                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg disabled:opacity-60"
+              >
+                {savingFounderRow ? 'সংরক্ষণ হচ্ছে...' : 'সঞ্চয় হিসাব সংরক্ষণ করুন'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Clickable Investor Profile, Monthly Savings Breakdown & Transaction History Modal */}
+      {detailInvestor && (() => {
+        const txs = detailInvestor.transactions || [];
+        const netProfit = Math.max(0, detailInvestor.total_profit_earned - detailInvestor.profit_withdrawn);
+        const founderKeyMap: Record<string, keyof FounderSavingRow> = {
+          faysal: 'faysal',
+          noman: 'noman',
+          tajul: 'tajul',
+          ikbal: 'ikbal',
+          mikail: 'mikail',
+        };
+        const founderCol = founderKeyMap[detailInvestor.username];
+        const monthlyRows = founderCol && otherLedger ? otherLedger.founderMonthlySavings : [];
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+            <div
+              id={!printData && activeTab !== 'reports' ? 'print-surface' : undefined}
+              className="print-a4 bg-white rounded-2xl border border-slate-200 w-full max-w-3xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col"
+            >
+              <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-start justify-between gap-3 shrink-0">
+                <div className="flex items-start gap-3.5">
+                  <div className="relative shrink-0">
+                    <AvatarImg src={detailInvestor.photo_url} name={detailInvestor.full_name} sizeClass="w-16 h-16" />
+                    {isAdminAccess && (
+                      <label
+                        title="বিনিয়োগকারীর ছবি পরিবর্তন করুন"
+                        className="no-print absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#0B5D38] text-white flex items-center justify-center border-2 border-white shadow-xs cursor-pointer hover:bg-[#074227]"
+                      >
+                        <Camera className="w-3 h-3" />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => handleQuickInvestorPhotoUpload(detailInvestor.id, e.target.files?.[0])}
+                        />
+                      </label>
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-xs font-mono text-slate-500">
+                      {detailInvestor.investor_code} · @{detailInvestor.username} ·{' '}
+                      <strong className="text-[#0B5D38]">{toBanglaDigits(detailInvestor.share_percent)}% শেয়ার</strong>
+                    </div>
+                    <h3 className="text-lg font-bold text-slate-900 mt-0.5">{detailInvestor.full_name}</h3>
+                    <div className="text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
+                      {detailInvestor.father_name && <span>পিতা: {detailInvestor.father_name}</span>}
+                      {detailInvestor.nid && <span className="font-mono">NID: {toBanglaDigits(detailInvestor.nid)}</span>}
+                      <span>মোবাইল: {detailInvestor.phone ? toBanglaDigits(detailInvestor.phone) : 'যুক্ত হয়নি'}</span>
+                      <span>ইমেইল: {detailInvestor.email || 'যুক্ত হয়নি'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <SurjodoyAutoSeal refCode={detailInvestor.investor_code} size="sm" />
+                  <div className="no-print flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      বিবরণী প্রিন্ট
+                    </button>
+                    {isAdminAccess && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditInvestor(detailInvestor)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          এডিট
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleResetInvestorCreds(detailInvestor)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          পাসওয়ার্ড
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setDetailInvestor(null)}
+                      className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-5 overflow-y-auto space-y-5 text-xs">
+                {invActionMsg && (
+                  <div className="no-print p-2.5 bg-emerald-50 border border-emerald-200 text-[#0B5D38] font-semibold rounded-lg">
+                    {invActionMsg}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                    <div className="text-[11px] text-slate-500">প্রাথমিক মূলধন</div>
+                    <div className="text-base font-bold font-mono tabular-nums text-slate-900 mt-1">
+                      {formatBDT(detailInvestor.initial_capital || 0)}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                    <div className="text-[11px] text-slate-500">মাসিক সঞ্চয় জমা</div>
+                    <div className="text-base font-bold font-mono tabular-nums text-[#0B5D38] mt-1">
+                      {formatBDT(detailInvestor.monthly_savings || 0)}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl">
+                    <div className="text-[11px] text-emerald-800">মোট পুঁজি</div>
+                    <div className="text-base font-bold font-mono tabular-nums text-slate-900 mt-1">
+                      {formatBDT(detailInvestor.invested_amount)}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-orange-50/70 border border-orange-200 rounded-xl">
+                    <div className="text-[11px] text-orange-800">নিট প্রাপ্য মুনাফা</div>
+                    <div className="text-base font-bold font-mono tabular-nums text-[#F58220] mt-1">
+                      {formatBDT(netProfit)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-bold text-slate-900">
+                      মূলধন, সঞ্চয় ও লভ্যাংশ লেনদেনের ইতিহাস ({toBanglaDigits(txs.length)}টি)
+                    </h4>
+                    {isAdminAccess && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInvTxForm({ txType: 'savings', amount: '2000', note: 'মাসিক সঞ্চয় জমা' });
+                          setInvTxTarget(detailInvestor);
+                        }}
+                        className="no-print inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        নতুন সঞ্চয় / লেনদেন জমা
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="border border-slate-200 rounded-lg overflow-x-auto">
+                    <table className="w-full text-left">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                        <tr>
+                          <th className="px-3 py-2">তারিখ</th>
+                          <th className="px-3 py-2">ধরন</th>
+                          <th className="px-3 py-2">বিবরণ</th>
+                          <th className="px-3 py-2 text-right">পরিমাণ</th>
+                          {isAdminAccess && <th className="no-print px-3 py-2 text-right">সংশোধন</th>}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {txs.length === 0 ? (
+                          <tr>
+                            <td colSpan={isAdminAccess ? 5 : 4} className="px-3 py-4 text-center text-slate-400">
+                              কোনো লেনদেন রেকর্ড পাওয়া যায়নি।
+                            </td>
+                          </tr>
+                        ) : (
+                          txs.map((tx) => {
+                            const isEd = editingInvTx?.id === tx.id;
+                            return (
+                              <tr key={tx.id} className="hover:bg-slate-50">
+                                <td className="px-3 py-2">
+                                  {isEd ? (
+                                    <input
+                                      type="date"
+                                      value={editingInvTx.txDate}
+                                      onChange={(e) => setEditingInvTx({ ...editingInvTx, txDate: e.target.value })}
+                                      className="px-2 py-1 bg-white border border-slate-300 rounded font-mono text-[11px]"
+                                    />
+                                  ) : (
+                                    formatBanglaDate(tx.tx_date)
+                                  )}
+                                </td>
+                                <td className="px-3 py-2 font-semibold">
+                                  {isEd ? (
+                                    <select
+                                      value={editingInvTx.txType}
+                                      onChange={(e) =>
+                                        setEditingInvTx({
+                                          ...editingInvTx,
+                                          txType: e.target.value as typeof editingInvTx.txType,
+                                        })
+                                      }
+                                      className="px-2 py-1 bg-white border border-slate-300 rounded text-[11px]"
+                                    >
+                                      <option value="savings">মাসিক সঞ্চয় জমা</option>
+                                      <option value="deposit">মূলধন জমা</option>
+                                      <option value="profit">লভ্যাংশ বণ্টন</option>
+                                      <option value="withdrawal">লভ্যাংশ উত্তোলন</option>
+                                    </select>
+                                  ) : tx.tx_type === 'savings' ? (
+                                    'মাসিক সঞ্চয় জমা'
+                                  ) : tx.tx_type === 'deposit' ? (
+                                    'মূলধন জমা'
+                                  ) : tx.tx_type === 'profit' ? (
+                                    'লভ্যাংশ বণ্টন'
+                                  ) : (
+                                    'লভ্যাংশ উত্তোলন'
+                                  )}
+                                </td>
+                                <td className="px-3 py-2 text-slate-600">
+                                  {isEd ? (
+                                    <input
+                                      type="text"
+                                      value={editingInvTx.note}
+                                      onChange={(e) => setEditingInvTx({ ...editingInvTx, note: e.target.value })}
+                                      className="w-full px-2 py-1 bg-white border border-slate-300 rounded text-[11px]"
+                                    />
+                                  ) : (
+                                    tx.note || '—'
+                                  )}
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono tabular-nums font-bold text-slate-900">
+                                  {isEd ? (
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      value={editingInvTx.amount}
+                                      onChange={(e) => setEditingInvTx({ ...editingInvTx, amount: e.target.value })}
+                                      className="w-24 px-2 py-1 bg-white border border-slate-300 rounded text-right font-mono text-[11px]"
+                                    />
+                                  ) : (
+                                    formatBDT(tx.amount)
+                                  )}
+                                </td>
+                                {isAdminAccess && (
+                                  <td className="no-print px-3 py-2 text-right whitespace-nowrap">
+                                    {isEd ? (
+                                      <div className="inline-flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={handleSaveInvTxEdit}
+                                          className="px-2 py-1 bg-[#0B5D38] text-white rounded text-[11px] font-semibold"
+                                        >
+                                          সংরক্ষণ
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingInvTx(null)}
+                                          className="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[11px]"
+                                        >
+                                          বাতিল
+                                        </button>
+                                      </div>
+                                    ) : confirmDeleteInvTxId === tx.id ? (
+                                      <div className="inline-flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteInvTx(tx.id)}
+                                          className="px-2 py-1 bg-red-600 text-white rounded text-[11px] font-semibold"
+                                        >
+                                          নিশ্চিত?
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteInvTxId(null)}
+                                          className="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[11px]"
+                                        >
+                                          না
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <div className="inline-flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setEditingInvTx({
+                                              id: tx.id,
+                                              txType: tx.tx_type,
+                                              amount: String(tx.amount),
+                                              note: tx.note || '',
+                                              txDate: (tx.tx_date || '').slice(0, 10),
+                                            })
+                                          }
+                                          className="p-1 text-slate-500 hover:text-[#0B5D38]"
+                                          title="সংশোধন করুন"
+                                        >
+                                          <Edit3 className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteInvTxId(tx.id)}
+                                          className="p-1 text-slate-400 hover:text-red-600"
+                                          title="ভুল লেনদেন বাতিল করুন"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    )}
+                                  </td>
+                                )}
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {monthlyRows.length > 0 && founderCol && (
+                  <div className="space-y-2">
+                    <h4 className="font-bold text-slate-900">
+                      মাসভিত্তিক সঞ্চয় বিবরণী ({toBanglaDigits(monthlyRows.length)} মাস)
+                    </h4>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {monthlyRows.map((row) => (
+                        <div
+                          key={row.id || row.month}
+                          className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between"
+                        >
+                          <span className="text-slate-600">{row.month}</span>
+                          <span className="font-mono tabular-nums font-bold text-[#0B5D38]">
+                            {formatBDT(Number(row[founderCol] || 0))}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-3 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প · বন্দর, নারায়ণগঞ্জ-১৪০০</span>
+                  <span>যাচাইকৃত উদ্যোক্তা ও বিনিয়োগকারী প্রোফাইল</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {printData && <PrintModal data={printData} onClose={() => setPrintData(null)} allowSealToggle />}
     </div>
   );
 }

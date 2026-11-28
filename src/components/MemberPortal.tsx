@@ -21,6 +21,7 @@ import {
 } from '../types';
 import { CLIENT_DEFAULT_SITE_CONTENT } from '../lib/defaultSiteContent';
 import { AvatarImg } from './AvatarImg';
+import { BanglaQrCard } from './BanglaQrCard';
 import { PaidDueSeal, SurjodoyAutoSeal } from './OfficialSeal';
 import { PrintModal, PrintableReceiptData } from './PrintModal';
 
@@ -79,7 +80,7 @@ export function MemberPortal({
 
   // Online Payment Modal
   const [payLoan, setPayLoan] = useState<LoanRecord | null>(null);
-  const [payMethod, setPayMethod] = useState<'bkash' | 'nagad' | 'rocket' | 'bank'>('bkash');
+  const [payMethod, setPayMethod] = useState<'bkash' | 'nagad' | 'rocket' | 'bank' | 'bangla_qr'>('bkash');
   const [payAmount, setPayAmount] = useState('');
   const [paySenderPhone, setPaySenderPhone] = useState('');
   const [payTrxId, setPayTrxId] = useState('');
@@ -264,15 +265,15 @@ export function MemberPortal({
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* 3-Zone Top Header */}
-      <header className="no-print bg-white border-b border-slate-200 px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sticky top-0 z-30">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="no-print bg-white border-b border-slate-200 px-3 sm:px-6 min-h-16 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-2.5 sm:gap-4 sticky top-0 z-30">
+        <div className="flex items-center gap-2.5 min-w-0">
           <img
             src="/assets/aistudio/app-icon-favicon_77865b28.svg"
             alt="সূর্যোদয়"
             className="w-8 h-8 rounded-lg object-contain shrink-0"
           />
-          <span className="font-bold text-slate-900 truncate">
-            গ্রাহক প্রোফাইল ও পাসবুক — {member?.name || authUser.fullName}
+          <span className="font-bold text-sm sm:text-base text-slate-900 truncate">
+            গ্রাহক প্রোফাইল — {member?.name || authUser.fullName}
           </span>
         </div>
 
@@ -288,16 +289,17 @@ export function MemberPortal({
                   allInstallments: installments,
                 })
               }
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
-              পূর্ণাঙ্গ A4 পাসবুক প্রিন্ট
+              <span className="hidden sm:inline">পূর্ণাঙ্গ A4 পাসবুক প্রিন্ট</span>
+              <span className="sm:hidden">পাসবুক</span>
             </button>
           )}
           <button
             type="button"
             onClick={onBackHome}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             মূল পাতা
@@ -305,7 +307,7 @@ export function MemberPortal({
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" />
             লগআউট
@@ -366,8 +368,20 @@ export function MemberPortal({
                     <span className="font-mono">মোবাইল: {toBanglaDigits(member.phone)}</span>
                     {member.nid && <span className="font-mono">NID: {toBanglaDigits(member.nid)}</span>}
                     <span>পেশা: {member.occupation || 'ব্যবসা'}</span>
-                    <span>ঠিকানা: {member.address || 'বন্দর, নারায়ণগঞ্জ'}</span>
+                    <span>ঠিকানা: {member.address || 'বন্দর, নারায়ণগঞ্জ-১৪০০'}</span>
                   </div>
+                  {!(profileForm.photoUrl || member.photo_url) && (
+                    <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1 cursor-pointer hover:bg-amber-100">
+                      <Camera className="w-3 h-3" />
+                      প্রোফাইল ছবি যুক্ত নেই — আপনার ছবি আপলোড করুন
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handlePhotoUpload(e.target.files?.[0])}
+                      />
+                    </label>
+                  )}
                 </div>
               </div>
 
@@ -779,9 +793,9 @@ export function MemberPortal({
 
       {/* Online Payment Modal */}
       {payLoan && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md overflow-hidden shadow-xl">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900">অনলাইন কিস্তি পেমেন্ট</h3>
                 <p className="text-xs text-slate-500">ঋণ কোড: {payLoan.loan_code}</p>
@@ -791,7 +805,7 @@ export function MemberPortal({
               </button>
             </div>
 
-            <form onSubmit={handleSubmitOnlinePayment} className="p-5 space-y-4 text-xs">
+            <form onSubmit={handleSubmitOnlinePayment} className="p-5 space-y-4 text-xs overflow-y-auto">
               {payReply?.ok ? (
                 <div className="space-y-4">
                   <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-900 text-sm">
@@ -807,35 +821,49 @@ export function MemberPortal({
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                     {(
                       [
                         { id: 'bkash', label: 'বিকাশ' },
                         { id: 'nagad', label: 'নগদ' },
                         { id: 'rocket', label: 'রকেট' },
                         { id: 'bank', label: 'ব্যাংক' },
+                        { id: 'bangla_qr', label: 'বাংলা QR' },
                       ] as const
                     ).map((m) => (
                       <button
                         key={m.id}
                         type="button"
                         onClick={() => setPayMethod(m.id)}
-                        className={`py-2 font-semibold rounded-lg border ${
+                        className={`py-2 px-1 font-semibold rounded-lg border whitespace-nowrap transition-colors ${
                           payMethod === m.id
                             ? 'bg-[#0B5D38] text-white border-[#0B5D38]'
-                            : 'bg-slate-50 text-slate-700 border-slate-200'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
                         {m.label}
                       </button>
                     ))}
                   </div>
-                  <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-orange-900">
-                    {payMethod === 'bkash' && `বিকাশ নম্বর: ${siteContent.contact.bkashMerchant}`}
-                    {payMethod === 'nagad' && `নগদ নম্বর: ${siteContent.contact.nagadMerchant}`}
-                    {payMethod === 'rocket' && `রকেট নম্বর: ${siteContent.contact.phone}-5`}
-                    {payMethod === 'bank' && 'সোনালী ব্যাংক · হিসাব: 4401201029384 (সূর্যোদয় প্রকল্প)'}
-                  </div>
+                  {payMethod === 'bangla_qr' ? (
+                    <BanglaQrCard
+                      merchantId={siteContent.contact.banglaQrMerchant || 'SURJODOY-BD-1400'}
+                      customQrImageUrl={siteContent.contact.banglaQrImageUrl}
+                      amount={Number(payAmount) || undefined}
+                      memberNo={member?.member_no}
+                      loanCode={payLoan.loan_code}
+                    />
+                  ) : (
+                    <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-orange-900">
+                      {payMethod === 'bkash' && `বিকাশ নম্বর: ${siteContent.contact.bkashMerchant}`}
+                      {payMethod === 'nagad' && `নগদ নম্বর: ${siteContent.contact.nagadMerchant}`}
+                      {payMethod === 'rocket' &&
+                        `রকেট নম্বর: ${siteContent.contact.rocketMerchant || `${siteContent.contact.phone}-5`}`}
+                      {payMethod === 'bank' &&
+                        (siteContent.contact.bankDetails ||
+                          'সোনালী ব্যাংক · হিসাব: 4401201029384 (সূর্যোদয় প্রকল্প)')}
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-slate-700 mb-1">টাকার পরিমাণ (৳)</label>
@@ -860,7 +888,7 @@ export function MemberPortal({
                     </div>
                   </div>
                   <div>
-                    <label className="block text-slate-700 mb-1">TrxID</label>
+                    <label className="block text-slate-700 mb-1">TrxID / রেফারেন্স</label>
                     <input
                       type="text"
                       required
@@ -868,6 +896,16 @@ export function MemberPortal({
                       onChange={(e) => setPayTrxId(e.target.value)}
                       placeholder="যেমন: BKS889120A"
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-700 mb-1">মন্তব্য (ঐচ্ছিক)</label>
+                    <input
+                      type="text"
+                      value={payNotes}
+                      onChange={(e) => setPayNotes(e.target.value)}
+                      placeholder="কিস্তি সংক্রান্ত তথ্য"
+                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
                     />
                   </div>
                   {payReply && !payReply.ok && <div className="text-red-600">{payReply.text}</div>}

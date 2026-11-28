@@ -5,20 +5,106 @@ import { DatabaseSync } from 'node:sqlite';
 import { Pool } from 'pg';
 import { DEFAULT_SITE_CONTENT } from './siteContent.ts';
 
-const RAW_POSTGRES_CONN =
-  process.env.DATABASE_URL ||
-  process.env.POSTGRES_URL ||
-  process.env.POSTGRES_PRISMA_URL ||
-  process.env.POSTGRES_URL_NON_POOLING ||
-  process.env.SUPABASE_DB_URL ||
-  process.env.SUPABASE_DATABASE_URL ||
-  process.env.SUPABASE_POSTGRES_URL ||
-  process.env.STORAGE_POSTGRES_URL ||
-  '';
+const POSTGRES_CANDIDATES: Array<[string, string | undefined]> = [
+  ['POSTGRES_URL', process.env.POSTGRES_URL],
+  ['DATABASE_URL', process.env.DATABASE_URL],
+  ['POSTGRES_PRISMA_URL', process.env.POSTGRES_PRISMA_URL],
+  ['POSTGRES_URL_NON_POOLING', process.env.POSTGRES_URL_NON_POOLING],
+  ['SUPABASE_DB_URL', process.env.SUPABASE_DB_URL],
+  ['SUPABASE_DATABASE_URL', process.env.SUPABASE_DATABASE_URL],
+  ['SUPABASE_POSTGRES_URL', process.env.SUPABASE_POSTGRES_URL],
+  ['STORAGE_POSTGRES_URL', process.env.STORAGE_POSTGRES_URL],
+];
 
-const POSTGRES_CONN = RAW_POSTGRES_CONN.trim().replace(/^["']|["']$/g, '');
+function sanitizePostgresUrl(raw: string): { url: string; host: string; valid: boolean; reason?: string } {
+  let cleaned = raw.trim().replace(/^["']|["']$/g, '');
+  if (!cleaned) return { url: '', host: '', valid: false };
 
-export const IS_POSTGRES = Boolean(POSTGRES_CONN && POSTGRES_CONN.length > 0);
+  if (/^https?:\/\//i.test(cleaned) && /supabase\.(co|com)/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^https?:\/\//i, 'postgresql://');
+  }
+
+  if (!/^postgres(ql)?:\/\//i.test(cleaned)) {
+    return { url: cleaned, host: '', valid: false, reason: 'URL অবশ্যই postgresql:// দিয়ে শুরু হতে হবে।' };
+  }
+
+  if (cleaned.includes('[YOUR-DATABASE-PASSWORD]')) {
+    return { url: cleaned, host: '', valid: false, reason: '[YOUR-DATABASE-PASSWORD] এর বদলে আসল পাসওয়ার্ড বসান।' };
+  }
+
+  // Safely encode password segment if user's DB password contains #, @, ?, / etc.
+  const schemeMatch = cleaned.match(/^(postgres(?:ql)?:\/\/)(.+)$/i);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1];
+    const rest = schemeMatch[2];
+    const lastAt = rest.lastIndexOf('@');
+    if (lastAt > 0) {
+      const userInfo = rest.slice(0, lastAt);
+      const hostAndDb = rest.slice(lastAt + 1);
+      const firstColon = userInfo.indexOf(':');
+      if (firstColon > 0) {
+        const user = userInfo.slice(0, firstColon);
+        const rawPass = userInfo.slice(firstColon + 1);
+        let decodedPass = rawPass;
+        try {
+          decodedPass = decodeURIComponent(rawPass);
+        } catch {
+          decodedPass = rawPass;
+        }
+        cleaned = `${scheme}${user}:${encodeURIComponent(decodedPass)}@${hostAndDb}`;
+      }
+    }
+  }
+
+  try {
+    const parsed = new URL(cleaned);
+    const host = parsed.hostname || '';
+    if (!host || host === 'base' || !host.includes('.')) {
+      return { url: cleaned, host, valid: false, reason: `অবৈধ ডাটাবেজ হোস্ট (${host || 'খালি'})।` };
+    }
+    return { url: cleaned, host, valid: Boolean(parsed.username && host) };
+  } catch {
+    return { url: cleaned, host: '', valid: false, reason: 'PostgreSQL URL ফরম্যাট সঠিক নয়।' };
+  }
+}
+
+function selectPostgresConfig(): {
+  url: string;
+  host: string;
+  sourceVar: string;
+  valid: boolean;
+  reason?: string;
+} {
+  let fallbackInvalid: {
+    url: string;
+    host: string;
+    sourceVar: string;
+    valid: boolean;
+    reason?: string;
+  } | null = null;
+
+  for (const [name, val] of POSTGRES_CANDIDATES) {
+    if (!val || !val.trim()) continue;
+    const res = sanitizePostgresUrl(val);
+    if (res.valid) {
+      return { ...res, sourceVar: name };
+    }
+    if (!fallbackInvalid) {
+      fallbackInvalid = { ...res, sourceVar: name };
+    }
+  }
+
+  return fallbackInvalid || { url: '', host: '', sourceVar: '', valid: false };
+}
+
+const SELECTED_PG = selectPostgresConfig();
+const POSTGRES_CONN = SELECTED_PG.url;
+
+export const POSTGRES_SOURCE_VAR = SELECTED_PG.sourceVar;
+export const POSTGRES_HOST = SELECTED_PG.host;
+export const POSTGRES_CONFIG_VALID = SELECTED_PG.valid;
+export const POSTGRES_CONFIG_REASON = SELECTED_PG.reason || '';
+export const IS_POSTGRES = Boolean(POSTGRES_CONN && POSTGRES_CONN.length > 0 && SELECTED_PG.valid);
 export const IS_VERCEL = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
 
 function resolveSqlitePath(): string {

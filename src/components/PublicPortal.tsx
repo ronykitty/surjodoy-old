@@ -1,18 +1,31 @@
 import { useEffect, useState } from 'react';
 import {
-  CheckCircle2,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   Copy,
   CreditCard,
-  FileText,
   LogIn,
+  Mail,
+  MapPin,
+  Phone,
   Printer,
   Search,
-  Share2,
+  Send,
   UserPlus,
   X,
 } from 'lucide-react';
 import { formatBDT, formatBanglaDate, toBanglaDigits } from '../lib/bijoy';
-import { AuthUser, InstallmentRecord, LoanRecord, MemberRecord, PaymentRequestRecord } from '../types';
+import { CLIENT_DEFAULT_SITE_CONTENT } from '../lib/defaultSiteContent';
+import {
+  AuthUser,
+  InstallmentRecord,
+  LoanRecord,
+  MemberRecord,
+  PaymentRequestRecord,
+  SiteContent,
+} from '../types';
 import { AvatarImg } from './AvatarImg';
 import { PrintModal, PrintableReceiptData } from './PrintModal';
 
@@ -51,7 +64,14 @@ export function PublicPortal({
   onNavigateAdmin,
   onNavigateInvestor,
 }: PublicPortalProps) {
+  const [siteContent, setSiteContent] = useState<SiteContent>(CLIENT_DEFAULT_SITE_CONTENT);
   const [summary, setSummary] = useState<PublicSummary | null>(null);
+
+  // Live Hero Carousel State
+  const [activeSlideIdx, setActiveSlideIdx] = useState(0);
+  const [carouselPaused, setCarouselPaused] = useState(false);
+
+  // Member Kisti Lookup
   const [searchQuery, setSearchQuery] = useState(initialTrackQuery);
   const [trackData, setTrackData] = useState<TrackResult | null>(null);
   const [trackLoading, setTrackLoading] = useState(false);
@@ -69,7 +89,7 @@ export function PublicPortal({
   const [paySuccessMsg, setPaySuccessMsg] = useState('');
   const [payError, setPayError] = useState('');
 
-  // Member Auth Modal (Login / Register)
+  // Member Auth Modal (Customer Login / Self-Registration ONLY)
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
   const [loginId, setLoginId] = useState('');
@@ -89,15 +109,46 @@ export function PublicPortal({
   const [profileEmailInput, setProfileEmailInput] = useState('');
   const [profileSavedMsg, setProfileSavedMsg] = useState('');
 
+  // Contact Inquiry Form
+  const [contactForm, setContactForm] = useState({ name: '', phone: '', subject: '', message: '' });
+  const [contactSending, setContactSending] = useState(false);
+  const [contactReply, setContactReply] = useState<{ ok: boolean; text: string } | null>(null);
+
   // Print Modal
   const [printData, setPrintData] = useState<PrintableReceiptData | null>(null);
 
+  const slides = siteContent.heroSlides?.length
+    ? siteContent.heroSlides
+    : CLIENT_DEFAULT_SITE_CONTENT.heroSlides;
+  const safeSlideIdx = activeSlideIdx % slides.length;
+  const currentSlide = slides[safeSlideIdx];
+
   useEffect(() => {
+    fetch('/api/public/site-content')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && data.siteTitle) setSiteContent(data);
+      })
+      .catch(() => {});
+
     fetch('/api/public/summary')
-      .then((r) => r.json())
-      .then((data) => setSummary(data))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data) setSummary(data);
+      })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (carouselPaused || slides.length <= 1) return;
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setActiveSlideIdx((prev) => (prev + 1) % slides.length);
+    }, 5500);
+    return () => window.clearInterval(timer);
+  }, [carouselPaused, slides.length]);
 
   useEffect(() => {
     if (initialTrackQuery) {
@@ -132,7 +183,7 @@ export function PublicPortal({
   const handleTrackSearch = async (overrideQuery?: string) => {
     const q = (overrideQuery ?? searchQuery).trim();
     if (!q) {
-      setTrackError('অনুগ্রহ করে সদস্য নম্বর (যেমন SRJ-1001) অথবা মোবাইল নম্বর লিখুন।');
+      setTrackError('অনুগ্রহ করে সদস্য নম্বর (যেমন SRJ-001), ঋণ আইডি (J1/25) অথবা মোবাইল নম্বর লিখুন।');
       return;
     }
     setTrackLoading(true);
@@ -295,11 +346,35 @@ export function PublicPortal({
     reader.readAsDataURL(file);
   };
 
+  const handleContactSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setContactSending(true);
+    setContactReply(null);
+    try {
+      const res = await fetch('/api/public/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(contactForm),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setContactReply({ ok: false, text: data.error || 'বার্তা পাঠানো যায়নি।' });
+      } else {
+        setContactReply({ ok: true, text: data.message });
+        setContactForm({ name: '', phone: '', subject: '', message: '' });
+      }
+    } catch {
+      setContactReply({ ok: false, text: 'সার্ভারের সাথে সংযোগ ব্যর্থ হয়েছে।' });
+    } finally {
+      setContactSending(false);
+    }
+  };
+
   const activeLedger = memberDash || trackData;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* 3-Zone Top Navigation Bar */}
+    <div className="min-h-screen bg-white text-slate-900 flex flex-col">
+      {/* 3-Zone Institutional Top Navigation Bar (Zero Admin/Staff Login Buttons on Front Page) */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
           <a
@@ -307,8 +382,9 @@ export function PublicPortal({
             onClick={(e) => {
               e.preventDefault();
               setTrackData(null);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="flex items-center gap-2.5 text-lg font-bold text-[#0B5D38] whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-[#0B5D38] whitespace-nowrap shrink-0"
           >
             <img
               src="/assets/aistudio/app-icon-favicon_77865b28.svg"
@@ -319,38 +395,24 @@ export function PublicPortal({
           </a>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
-            <a
-              href="#lookup"
-              className="hover:text-[#0B5D38] transition-colors whitespace-nowrap shrink-0"
-            >
+            <a href="#about" className="hover:text-[#0B5D38] transition-colors whitespace-nowrap shrink-0">
+              আমাদের সম্পর্কে
+            </a>
+            <a href="#what-we-do" className="hover:text-[#0B5D38] transition-colors whitespace-nowrap shrink-0">
+              আমরা যা করি
+            </a>
+            <a href="#where-we-work" className="hover:text-[#0B5D38] transition-colors whitespace-nowrap shrink-0">
+              কর্মক্ষেত্র
+            </a>
+            <a href="#lookup" className="hover:text-[#0B5D38] transition-colors whitespace-nowrap shrink-0">
               কিস্তি যাচাই
             </a>
-            <a
-              href="#how-it-works"
-              className="hover:text-[#0B5D38] transition-colors whitespace-nowrap shrink-0"
-            >
-              সেবাসমূহ
+            <a href="#contact" className="hover:text-[#0B5D38] transition-colors whitespace-nowrap shrink-0">
+              যোগাযোগ
             </a>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthTab('register');
-                setAuthModalOpen(true);
-              }}
-              className="hover:text-[#0B5D38] transition-colors whitespace-nowrap shrink-0"
-            >
-              সদস্য নিবন্ধন
-            </button>
-            <button
-              type="button"
-              onClick={onNavigateAdmin}
-              className="hover:text-[#0B5D38] transition-colors whitespace-nowrap shrink-0"
-            >
-              এডমিন প্যানেল
-            </button>
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             {authUser ? (
               <div className="flex items-center gap-2">
                 {['superadmin', 'admin', 'staff', 'viewer'].includes(authUser.role) && (
@@ -359,7 +421,7 @@ export function PublicPortal({
                     onClick={onNavigateAdmin}
                     className="px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0"
                   >
-                    এডমিন ড্যাশবোর্ড
+                    প্যানেলে ফিরুন
                   </button>
                 )}
                 {authUser.role === 'investor' && (
@@ -374,7 +436,7 @@ export function PublicPortal({
                 <button
                   type="button"
                   onClick={onLogout}
-                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
                   লগআউট
                 </button>
@@ -389,7 +451,7 @@ export function PublicPortal({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                গ্রাহক / স্টাফ লগইন
+                গ্রাহক লগইন
               </button>
             )}
           </div>
@@ -397,159 +459,487 @@ export function PublicPortal({
       </header>
 
       <main className="flex-1">
-        {/* Hero & Instant Member Lookup */}
-        <section id="lookup" className="bg-white border-b border-slate-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 lg:py-14">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-              {/* Left Hero Copy + Search */}
-              <div className="lg:col-span-7 flex flex-col justify-center space-y-6">
-                <div className="flex items-center gap-4">
-                  <img
-                    src="/assets/aistudio/logo-horizontal-color_0a22b5ab.svg"
-                    alt="সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প"
-                    className="h-14 sm:h-16 object-contain"
-                  />
-                </div>
+        {/* Institutional Breadcrumb Strip (Inspired by BRAC Layout) */}
+        <div className="bg-slate-50 border-b border-slate-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+            <span>{siteContent.heroBreadcrumb}</span>
+            <span className="text-[#0B5D38] font-medium">{siteContent.motto}</span>
+          </div>
+        </div>
 
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#F58220]">
-                    <span>নতুন দিনের স্বপ্ন, আপনার পাশে আমরা</span>
-                    <span className="text-slate-300">|</span>
-                    <span className="text-slate-500 font-normal">স্থাপিত: জানুয়ারি ২০২৫ · ঐক্যের পথে বন্ধুর সাথে বদলে যাব বদলে দিতে...</span>
-                  </div>
-                  <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-snug max-w-2xl">
-                    স্বচ্ছ কিস্তি হিসাব, তাৎক্ষণিক রসিদ ও অনলাইন পেমেন্ট সুবিধা
-                  </h1>
-                  <p className="text-base text-slate-600 max-w-xl leading-relaxed">
-                    আপনার মোবাইল নম্বর, সদস্য নং (<span className="font-mono font-medium text-slate-800">SRJ-001</span>) অথবা ঋণ আইডি (<span className="font-mono font-medium text-slate-800">J1/25</span>) দিয়ে চলমান ঋণ, পরিশোধিত কিস্তি ও বকেয়া অবস্থা মুহূর্তেই যাচাই করুন।
-                  </p>
-                </div>
-
-                {/* Search Form */}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleTrackSearch();
-                  }}
-                  className="flex flex-col sm:flex-row gap-2.5 max-w-xl"
-                >
-                  <div className="relative flex-1">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="ঋণ আইডি (J1/25), সদস্য নং (SRJ-001) বা মোবাইল (01972807001)"
-                      className="w-full pl-10 pr-4 py-3 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5D38]/30 focus:border-[#0B5D38]"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={trackLoading}
-                    className="px-6 py-3 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
-                  >
-                    {trackLoading ? 'খোঁজা হচ্ছে...' : 'হিসাব দেখুন'}
-                  </button>
-                </form>
-
-                {/* Quick Sample Lookup Triggers */}
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                  <span>দ্রুত পরীক্ষা:</span>
-                  {['J1/25', 'SRJ-001', '01972807001', 'Nov161/26'].map((sample) => (
-                    <button
-                      key={sample}
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery(sample);
-                        handleTrackSearch(sample);
-                      }}
-                      className="font-mono text-slate-700 hover:text-[#0B5D38] underline underline-offset-2 px-1.5 py-0.5"
-                    >
-                      {sample}
-                    </button>
-                  ))}
-                </div>
-
-                {trackError && (
-                  <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700 max-w-xl">
-                    {trackError}
-                  </div>
-                )}
+        {/* Live Rotating Full-Width Editorial Hero Banner Carousel */}
+        <section
+          aria-label="প্রকল্পের মাঠ পর্যায়ের আলোকচিত্র"
+          onMouseEnter={() => setCarouselPaused(true)}
+          onMouseLeave={() => setCarouselPaused(false)}
+          className="relative w-full h-[460px] sm:h-[520px] lg:h-[580px] overflow-hidden bg-slate-900"
+        >
+          {slides.map((slide, idx) => {
+            const isActive = idx === safeSlideIdx;
+            return (
+              <div
+                key={slide.id || idx}
+                className={`absolute inset-0 transition-opacity duration-700 ease-out ${
+                  isActive ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
+                }`}
+              >
+                <img
+                  src={slide.imageUrl}
+                  alt={slide.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover object-center"
+                />
+                {/* Measured Contrast Scrim */}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/15" />
               </div>
+            );
+          })}
 
-              {/* Right Brand Visual Card */}
-              <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-6 flex flex-col justify-between">
-                <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-5">
-                  <div>
-                    <div className="text-xs font-medium text-slate-500">অনলাইন সেবা ও পেমেন্ট</div>
-                    <h2 className="text-lg font-bold text-slate-900 mt-1">গ্রাহক স্ব-সেবা পোর্টাল</h2>
-                  </div>
-                  <img
-                    src="/assets/aistudio/logo-stacked-color_0528feb4.svg"
-                    alt="সূর্যোদয় লোগো"
-                    className="h-14 object-contain shrink-0"
-                  />
-                </div>
-
-                <div className="py-5 space-y-3.5 text-sm text-slate-700">
-                  <div className="flex items-start gap-3">
-                    <CheckCircle2 className="w-4 h-4 text-[#0B5D38] mt-0.5 shrink-0" />
-                    <span>মোবাইল নম্বর দিয়ে অনলাইনে নিবন্ধন এবং নিজের ছবিসহ পূর্ণাঙ্গ লেনদেন বিবরণী</span>
-                  </div>
-                  <div className="flex items-start gap-3">
-                    <CheckCircle2 className="w-4 h-4 text-[#0B5D38] mt-0.5 shrink-0" />
-                    <span>বিকাশ, নগদ, রকেট বা ব্যাংক ট্রান্সফারের মাধ্যমে ঘরে বসে কিস্তি পরিশোধ</span>
-                  </div>
-                  <div className="flex items-start gap-3">
-                    <CheckCircle2 className="w-4 h-4 text-[#0B5D38] mt-0.5 shrink-0" />
-                    <span>প্রতিটি কিস্তির পর থার্মাল / A4 রসিদ ও হোয়াটসঅ্যাপ ট্র্যাকিং লিংক</span>
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-slate-200 flex flex-wrap gap-2.5">
+          {/* Foreground Editorial Typography Overlay */}
+          <div className="relative z-20 h-full max-w-7xl mx-auto px-4 sm:px-6 flex flex-col justify-end pb-12 sm:pb-16">
+            <div className="max-w-2xl space-y-4 text-white">
+              <div className="flex items-center gap-2 text-xs font-medium text-amber-300 tracking-wide">
+                <span>{siteContent.siteTitle}</span>
+                <span aria-hidden="true">·</span>
+                <span>{currentSlide.location}</span>
+              </div>
+              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight leading-tight text-balance">
+                {currentSlide.title}
+              </h1>
+              <p className="text-sm sm:text-base text-slate-200 leading-relaxed max-w-xl">
+                {currentSlide.subtitle}
+              </p>
+              <div className="flex flex-wrap items-center gap-4 pt-2">
+                <a
+                  href="#lookup"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#F58220] hover:bg-orange-600 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  কিস্তি ও হিসাব যাচাই করুন
+                  <ArrowRight className="w-4 h-4" />
+                </a>
+                {!authUser && (
                   <button
                     type="button"
                     onClick={() => {
                       setAuthTab('register');
                       setAuthModalOpen(true);
                     }}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-[#F58220] hover:bg-orange-600 rounded-lg transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-medium text-white bg-white/15 hover:bg-white/25 backdrop-blur-xs border border-white/30 rounded-lg transition-colors whitespace-nowrap"
                   >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    নতুন গ্রাহক নিবন্ধন
+                    <UserPlus className="w-4 h-4" />
+                    সদস্য নিবন্ধন
                   </button>
+                )}
+              </div>
+            </div>
+
+            {/* Slide Controls & Progress Indicators */}
+            <div className="mt-8 flex items-center justify-between gap-4 border-t border-white/20 pt-4">
+              <div className="flex items-center gap-2">
+                {slides.map((s, idx) => (
                   <button
+                    key={s.id || idx}
                     type="button"
-                    onClick={onNavigateAdmin}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap"
+                    aria-label={`স্লাইড ${toBanglaDigits(idx + 1)}`}
+                    onClick={() => setActiveSlideIdx(idx)}
+                    className={`h-1.5 rounded-full transition-all duration-300 ${
+                      idx === safeSlideIdx ? 'w-10 bg-[#F58220]' : 'w-4 bg-white/40 hover:bg-white/70'
+                    }`}
+                  />
+                ))}
+                <span className="ml-2 text-xs font-mono tabular-nums text-white/80">
+                  {toBanglaDigits(safeSlideIdx + 1)} / {toBanglaDigits(slides.length)}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="পূর্ববর্তী ছবি"
+                  onClick={() => setActiveSlideIdx((prev) => (prev - 1 + slides.length) % slides.length)}
+                  className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white border border-white/20 transition-colors"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="পরবর্তী ছবি"
+                  onClick={() => setActiveSlideIdx((prev) => (prev + 1) % slides.length)}
+                  className="p-2 rounded-lg bg-white/15 hover:bg-white/25 text-white border border-white/20 transition-colors"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Instant Member Kisti Lookup & Live 4-Column Impact Metrics */}
+        <section id="lookup" className="bg-slate-50 border-b border-slate-200 py-12">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                <div className="lg:col-span-5 space-y-2">
+                  <div className="text-xs font-semibold text-[#0B5D38]">গ্রাহক স্ব-সেবা ও ডিজিটাল পাসবুক</div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
+                    তাৎক্ষণিক কিস্তি ও বকেয়া যাচাই
+                  </h2>
+                  <p className="text-sm text-slate-600">
+                    ঋণ আইডি (<span className="font-mono">J1/25</span>), সদস্য নম্বর (<span className="font-mono">SRJ-001</span>) বা মোবাইল নম্বর দিয়ে নিজের হিসাব দেখুন ও অনলাইনে কিস্তি জমা দিন।
+                  </p>
+                </div>
+
+                <div className="lg:col-span-7 space-y-3">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleTrackSearch();
+                    }}
+                    className="flex flex-col sm:flex-row gap-2.5"
                   >
-                    স্টাফ / এডমিন প্রবেশ (/admin)
-                  </button>
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="ঋণ আইডি (J1/25), সদস্য নং (SRJ-001) বা মোবাইল (01972807001)"
+                        className="w-full pl-10 pr-4 py-3 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5D38]/30 focus:border-[#0B5D38]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={trackLoading}
+                      className="px-6 py-3 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                    >
+                      {trackLoading ? 'খোঁজা হচ্ছে...' : 'হিসাব দেখুন'}
+                    </button>
+                  </form>
+
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span>নমুনা অনুসন্ধান:</span>
+                    {['J1/25', 'SRJ-001', '01972807001', 'Nov161/26'].map((sample) => (
+                      <button
+                        key={sample}
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery(sample);
+                          handleTrackSearch(sample);
+                        }}
+                        className="font-mono text-slate-700 hover:text-[#0B5D38] underline underline-offset-2 px-1"
+                      >
+                        {sample}
+                      </button>
+                    ))}
+                  </div>
+
+                  {trackError && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+                      {trackError}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* 4-Column KPI Strip */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-10 pt-8 border-t border-slate-200">
-              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="text-xs text-slate-500">নিবন্ধিত সদস্য</div>
+            {/* Active Member Tracking / Authenticated Member Dashboard */}
+            {activeLedger && (
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-200">
+                  <div className="flex items-center gap-4">
+                    <AvatarImg src={activeLedger.member.photo_url} name={activeLedger.member.name} sizeClass="w-16 h-16" />
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                        <span className="font-mono font-semibold text-[#0B5D38]">{activeLedger.member.member_no}</span>
+                        <span>·</span>
+                        <span>মোবাইল: {toBanglaDigits(activeLedger.member.phone)}</span>
+                        <span>·</span>
+                        <span>যোগদান: {formatBanglaDate(activeLedger.member.joined_at)}</span>
+                      </div>
+                      <h2 className="text-xl font-bold text-slate-900 mt-0.5">{activeLedger.member.name}</h2>
+                      <div className="text-xs text-slate-600 mt-0.5">
+                        {activeLedger.member.occupation || 'ব্যবসা'} — {activeLedger.member.address || 'ঢাকা'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyTrackLink(activeLedger.member.member_no)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      {copiedLink ? 'লিংক কপি হয়েছে' : 'ট্র্যাকিং লিংক কপি'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPrintData({
+                          member: activeLedger.member,
+                          loan: activeLedger.loans[0],
+                          allInstallments: activeLedger.installments,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      রসিদ / A4 স্টেটমেন্ট
+                    </button>
+                  </div>
+                </div>
+
+                {memberDash && (
+                  <form
+                    onSubmit={handleProfileSave}
+                    className="p-4 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-end gap-3"
+                  >
+                    <div className="flex-1 min-w-[180px]">
+                      <label className="block text-xs text-slate-600 mb-1">ইমেইল ঠিকানা</label>
+                      <input
+                        type="email"
+                        value={profileEmailInput}
+                        onChange={(e) => setProfileEmailInput(e.target.value)}
+                        placeholder="example@mail.com"
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div className="flex-1 min-w-[180px]">
+                      <label className="block text-xs text-slate-600 mb-1">প্রোফাইল ছবি আপলোড</label>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handlePhotoUpload(e.target.files?.[0])}
+                        className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-slate-200 file:text-slate-800"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                    >
+                      তথ্য সংরক্ষণ
+                    </button>
+                    {profileSavedMsg && <span className="text-xs text-[#0B5D38] font-medium">{profileSavedMsg}</span>}
+                  </form>
+                )}
+
+                {activeLedger.loans.length === 0 ? (
+                  <div className="p-6 text-center bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-600">
+                    বর্তমানে কোনো সক্রিয় ঋণ অ্যাকাউন্ট নেই।
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                    {activeLedger.loans.map((loan) => {
+                      const due = Math.max(0, loan.total_payable - loan.paid_amount);
+                      const pct = Math.min(100, Math.round((loan.paid_installments / loan.total_installments) * 100));
+                      return (
+                        <div key={loan.id} className="p-5 border border-slate-200 rounded-xl bg-slate-50/70 space-y-4">
+                          <div className="flex items-start justify-between gap-4">
+                            <div>
+                              <div className="text-xs text-slate-500 font-mono">
+                                {loan.loan_code} ·{' '}
+                                {loan.frequency === 'weekly'
+                                  ? 'সাপ্তাহিক কিস্তি'
+                                  : loan.frequency === 'monthly'
+                                  ? 'মাসিক কিস্তি'
+                                  : 'দৈনিক কিস্তি'}
+                              </div>
+                              <div className="text-base font-bold text-slate-900 mt-0.5">{loan.purpose || 'ক্ষুদ্রঋণ'}</div>
+                            </div>
+                            <span
+                              className={`text-xs font-semibold ${
+                                loan.status === 'closed'
+                                  ? 'text-sky-700'
+                                  : loan.status === 'overdue'
+                                  ? 'text-red-700'
+                                  : 'text-[#0B5D38]'
+                              }`}
+                            >
+                              {loan.status === 'closed' ? 'পরিশোধিত' : loan.status === 'overdue' ? 'বকেয়া' : 'চলমান'}
+                            </span>
+                          </div>
+
+                          <div>
+                            <div className="flex justify-between text-xs mb-1.5">
+                              <span className="text-slate-600">
+                                পরিশোধিত কিস্তি:{' '}
+                                <strong className="font-mono tabular-nums text-slate-900">
+                                  {toBanglaDigits(loan.paid_installments)} / {toBanglaDigits(loan.total_installments)}
+                                </strong>
+                              </span>
+                              <span className="font-mono tabular-nums font-semibold text-[#0B5D38]">
+                                {toBanglaDigits(pct)}%
+                              </span>
+                            </div>
+                            <div className="h-2.5 w-full bg-slate-200 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-[#0B5D38] transition-all duration-300"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-3 pt-2 border-t border-slate-200 text-xs">
+                            <div>
+                              <div className="text-slate-500">মোট প্রদেয়</div>
+                              <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                                {formatBDT(loan.total_payable)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-500">জমা হয়েছে</div>
+                              <div className="font-mono tabular-nums font-semibold text-[#0B5D38] mt-0.5">
+                                {formatBDT(loan.paid_amount)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-500">অবশিষ্ট বকেয়া</div>
+                              <div className="font-mono tabular-nums font-semibold text-orange-700 mt-0.5">
+                                {formatBDT(due)}
+                              </div>
+                            </div>
+                          </div>
+
+                          {loan.notes && (
+                            <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-1.5">
+                              মন্তব্য: {loan.notes}
+                            </div>
+                          )}
+
+                          {loan.status !== 'closed' && (
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
+                              <div className="text-xs text-slate-600">
+                                পরবর্তী কিস্তি: <span className="font-medium">{formatBanglaDate(loan.next_due_date)}</span> (
+                                <span className="font-mono tabular-nums">{formatBDT(loan.installment_amount)}</span>)
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => openPaymentModal(loan, activeLedger.member.phone)}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#F58220] hover:bg-orange-600 rounded-lg transition-colors whitespace-nowrap"
+                              >
+                                <CreditCard className="w-3.5 h-3.5" />
+                                অনলাইনে কিস্তি দিন
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900 mb-3">কিস্তি পরিশোধের ইতিহাস</h3>
+                  {activeLedger.installments.length === 0 ? (
+                    <p className="text-sm text-slate-500">এখনো কোনো কিস্তি জমা হয়নি।</p>
+                  ) : (
+                    <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                          <tr>
+                            <th className="px-4 py-2.5 font-semibold">রসিদ নং</th>
+                            <th className="px-4 py-2.5 font-semibold">তারিখ</th>
+                            <th className="px-4 py-2.5 font-semibold">কিস্তি নং</th>
+                            <th className="px-4 py-2.5 font-semibold">মাধ্যম / TrxID</th>
+                            <th className="px-4 py-2.5 font-semibold text-right">টাকার পরিমাণ</th>
+                            <th className="px-4 py-2.5 font-semibold text-right">রসিদ</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {activeLedger.installments.map((ins) => (
+                            <tr key={ins.id} className="hover:bg-slate-50">
+                              <td className="px-4 py-2.5 font-mono text-slate-800">{ins.receipt_no}</td>
+                              <td className="px-4 py-2.5 text-slate-600">{formatBanglaDate(ins.paid_at)}</td>
+                              <td className="px-4 py-2.5 font-mono tabular-nums">{toBanglaDigits(ins.installment_no)} তম</td>
+                              <td className="px-4 py-2.5 uppercase text-slate-600">
+                                {ins.payment_method} {ins.trx_id ? `· ${ins.trx_id}` : ''}
+                              </td>
+                              <td className="px-4 py-2.5 text-right font-mono tabular-nums font-semibold text-[#0B5D38]">
+                                {formatBDT(ins.amount)}
+                              </td>
+                              <td className="px-4 py-2.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPrintData({
+                                      member: activeLedger.member,
+                                      loan: activeLedger.loans.find((l) => l.id === ins.loan_id) || activeLedger.loans[0],
+                                      installment: ins,
+                                      allInstallments: activeLedger.installments,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 text-[#0B5D38] hover:underline font-medium"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  প্রিন্ট
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {activeLedger.pendingRequests.length > 0 && (
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900 mb-2">অনলাইন পেমেন্ট অনুরোধসমূহ</h3>
+                    <div className="space-y-2">
+                      {activeLedger.pendingRequests.map((pr) => (
+                        <div
+                          key={pr.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                        >
+                          <div>
+                            <span className="font-mono font-semibold uppercase">{pr.method}</span> · TrxID:{' '}
+                            <span className="font-mono">{pr.trx_id}</span> ·{' '}
+                            <span className="font-mono tabular-nums font-semibold">{formatBDT(pr.amount)}</span>
+                          </div>
+                          <span
+                            className={`font-semibold ${
+                              pr.status === 'approved'
+                                ? 'text-[#0B5D38]'
+                                : pr.status === 'rejected'
+                                ? 'text-red-700'
+                                : 'text-amber-700'
+                            }`}
+                          >
+                            {pr.status === 'approved'
+                              ? 'অনুমোদিত'
+                              : pr.status === 'rejected'
+                              ? 'বাতিল'
+                              : 'এডমিন অনুমোদনের অপেক্ষায়'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 4-Column Live Impact KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-5 rounded-xl bg-white border border-slate-200">
+                <div className="text-xs text-slate-500">নিবন্ধিত সদস্য ও ঋণ হিসাব</div>
                 <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-                  {summary ? toBanglaDigits(summary.memberCount) : '—'} জন
+                  {summary ? `${toBanglaDigits(summary.memberCount)} জন` : '—'}
                 </div>
               </div>
-              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
+              <div className="p-5 rounded-xl bg-white border border-slate-200">
                 <div className="text-xs text-slate-500">মোট ঋণ বিতরণ</div>
                 <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
                   {summary ? formatBDT(summary.totalDisbursed) : '—'}
                 </div>
               </div>
-              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
+              <div className="p-5 rounded-xl bg-white border border-slate-200">
                 <div className="text-xs text-slate-500">মোট কিস্তি আদায়</div>
                 <div className="text-2xl font-bold font-mono tabular-nums text-[#0B5D38] mt-1">
                   {summary ? formatBDT(summary.totalCollected) : '—'}
                 </div>
               </div>
-              <div className="p-4 rounded-lg bg-slate-50 border border-slate-200">
+              <div className="p-5 rounded-xl bg-white border border-slate-200">
                 <div className="text-xs text-slate-500">সম্মিলিত মূলধন তহবিল</div>
                 <div className="text-2xl font-bold font-mono tabular-nums text-[#F58220] mt-1">
                   {summary ? formatBDT(summary.investorCapital) : '—'}
@@ -559,334 +949,299 @@ export function PublicPortal({
           </div>
         </section>
 
-        {/* Active Member Tracking / Authenticated Member Dashboard */}
-        {activeLedger && (
-          <section className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-              {/* Member Header */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-200">
-                <div className="flex items-center gap-4">
-                  <AvatarImg src={activeLedger.member.photo_url} name={activeLedger.member.name} sizeClass="w-16 h-16" />
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                      <span className="font-mono font-semibold text-[#0B5D38]">{activeLedger.member.member_no}</span>
-                      <span>·</span>
-                      <span>মোবাইল: {toBanglaDigits(activeLedger.member.phone)}</span>
-                      <span>·</span>
-                      <span>যোগদান: {formatBanglaDate(activeLedger.member.joined_at)}</span>
-                    </div>
-                    <h2 className="text-xl font-bold text-slate-900 mt-0.5">{activeLedger.member.name}</h2>
-                    <div className="text-xs text-slate-600 mt-0.5">
-                      {activeLedger.member.occupation || 'ব্যবসা'} — {activeLedger.member.address || 'ঢাকা'}
-                    </div>
+        {/* SECTION: About Us / Who We Are (আমরা কারা ও আমাদের লক্ষ্য) */}
+        <section id="about" className="py-16 bg-white border-b border-slate-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
+              <div className="lg:col-span-6 flex flex-col justify-between space-y-6">
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#0B5D38]">
+                    <span>{siteContent.about.kicker}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-slate-500 font-normal">স্থাপিত: {siteContent.about.established}</span>
                   </div>
+                  <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 leading-snug text-balance">
+                    {siteContent.about.title}
+                  </h2>
+                  <p className="text-base text-slate-600 leading-relaxed">{siteContent.about.description}</p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleCopyTrackLink(activeLedger.member.member_no)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    {copiedLink ? 'লিংক কপি হয়েছে' : 'ট্র্যাকিং লিংক কপি'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPrintData({
-                        member: activeLedger.member,
-                        loan: activeLedger.loans[0],
-                        allInstallments: activeLedger.installments,
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    রসিদ / A4 স্টেটমেন্ট
-                  </button>
+                <div className="p-5 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
+                  <div className="text-xs font-semibold text-[#F58220]">আমাদের রূপকল্প (Vision)</div>
+                  <p className="text-sm font-medium text-slate-800 leading-relaxed">{siteContent.about.vision}</p>
                 </div>
               </div>
 
-              {/* Member Self-Profile Quick Update if logged in */}
-              {memberDash && (
-                <form
-                  onSubmit={handleProfileSave}
-                  className="p-4 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-end gap-3"
-                >
-                  <div className="flex-1 min-w-[180px]">
-                    <label className="block text-xs text-slate-600 mb-1">ইমেইল ঠিকানা</label>
-                    <input
-                      type="email"
-                      value={profileEmailInput}
-                      onChange={(e) => setProfileEmailInput(e.target.value)}
-                      placeholder="example@mail.com"
-                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-                    />
+              <div className="lg:col-span-6">
+                <div className="h-full min-h-[280px] rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                  <img
+                    src={siteContent.about.imageUrl}
+                    alt={siteContent.about.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4 border-t border-slate-200">
+              {siteContent.about.pillars.map((pillar, idx) => (
+                <div key={idx} className="space-y-1.5">
+                  <div className="text-xs font-mono text-[#0B5D38] font-semibold">
+                    {toBanglaDigits(String(idx + 1).padStart(2, '0'))}.
                   </div>
-                  <div className="flex-1 min-w-[180px]">
-                    <label className="block text-xs text-slate-600 mb-1">প্রোফাইল ছবি আপলোড</label>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handlePhotoUpload(e.target.files?.[0])}
-                      className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:bg-slate-200 file:text-slate-800"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                  <h3 className="text-base font-bold text-slate-900">{pillar.title}</h3>
+                  <p className="text-sm text-slate-600 leading-relaxed">{pillar.description}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION: What We Do (আমরা যা করি — Asymmetric Bento Grid) */}
+        <section id="what-we-do" className="py-16 bg-slate-50 border-b border-slate-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
+            <div className="max-w-2xl space-y-2">
+              <div className="text-xs font-semibold text-[#0B5D38]">{siteContent.whatWeDo.kicker}</div>
+              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 text-balance">
+                {siteContent.whatWeDo.title}
+              </h2>
+              <p className="text-sm sm:text-base text-slate-600">{siteContent.whatWeDo.subtitle}</p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {siteContent.whatWeDo.programs.map((prog, idx) => {
+                const isLead = idx === 0;
+                return (
+                  <article
+                    key={prog.code + idx}
+                    className={`bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between ${
+                      isLead ? 'md:col-span-2 lg:col-span-2' : ''
+                    }`}
                   >
-                    তথ্য সংরক্ষণ
-                  </button>
-                  {profileSavedMsg && <span className="text-xs text-[#0B5D38] font-medium">{profileSavedMsg}</span>}
-                </form>
-              )}
-
-              {/* Loans Cards */}
-              {activeLedger.loans.length === 0 ? (
-                <div className="p-6 text-center bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-600">
-                  বর্তমানে কোনো সক্রিয় ঋণ অ্যাকাউন্ট নেই।
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                  {activeLedger.loans.map((loan) => {
-                    const due = Math.max(0, loan.total_payable - loan.paid_amount);
-                    const pct = Math.min(100, Math.round((loan.paid_installments / loan.total_installments) * 100));
-                    return (
-                      <div key={loan.id} className="p-5 border border-slate-200 rounded-xl bg-slate-50/70 space-y-4">
-                        <div className="flex items-start justify-between gap-4">
-                          <div>
-                            <div className="text-xs text-slate-500 font-mono">
-                              {loan.loan_code} · {loan.frequency === 'weekly' ? 'সাপ্তাহিক কিস্তি' : loan.frequency === 'monthly' ? 'মাসিক কিস্তি' : 'দৈনিক কিস্তি'}
-                            </div>
-                            <div className="text-base font-bold text-slate-900 mt-0.5">{loan.purpose || 'ক্ষুদ্রঋণ'}</div>
-                          </div>
-                          <span
-                            className={`text-xs font-semibold ${
-                              loan.status === 'closed'
-                                ? 'text-sky-700'
-                                : loan.status === 'overdue'
-                                ? 'text-red-700'
-                                : 'text-[#0B5D38]'
-                            }`}
-                          >
-                            {loan.status === 'closed' ? 'পরিশোধিত' : loan.status === 'overdue' ? 'বকেয়া' : 'চলমান'}
-                          </span>
+                    <div className={`overflow-hidden bg-slate-100 ${isLead ? 'h-64 sm:h-72' : 'h-48'}`}>
+                      <img
+                        src={prog.imageUrl}
+                        alt={prog.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="p-6 space-y-2.5 flex-1 flex flex-col justify-between">
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 text-xs text-slate-500">
+                          <span className="font-mono font-semibold text-[#0B5D38]">{prog.code}.</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{prog.highlight}</span>
                         </div>
-
-                        {/* Progress Bar */}
-                        <div>
-                          <div className="flex justify-between text-xs mb-1.5">
-                            <span className="text-slate-600">
-                              পরিশোধিত কিস্তি:{' '}
-                              <strong className="font-mono tabular-nums text-slate-900">
-                                {toBanglaDigits(loan.paid_installments)} / {toBanglaDigits(loan.total_installments)}
-                              </strong>
-                            </span>
-                            <span className="font-mono tabular-nums font-semibold text-[#0B5D38]">
-                              {toBanglaDigits(pct)}%
-                            </span>
-                          </div>
-                          <div className="h-2.5 w-full bg-slate-200 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-[#0B5D38] transition-all duration-300"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-3 pt-2 border-t border-slate-200 text-xs">
-                          <div>
-                            <div className="text-slate-500">মোট প্রদেয়</div>
-                            <div className="font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
-                              {formatBDT(loan.total_payable)}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-slate-500">জমা হয়েছে</div>
-                            <div className="font-mono tabular-nums font-semibold text-[#0B5D38] mt-0.5">
-                              {formatBDT(loan.paid_amount)}
-                            </div>
-                          </div>
-                          <div>
-                            <div className="text-slate-500">অবশিষ্ট বকেয়া</div>
-                            <div className="font-mono tabular-nums font-semibold text-orange-700 mt-0.5">
-                              {formatBDT(due)}
-                            </div>
-                          </div>
-                        </div>
-
-                        {loan.notes && (
-                          <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-1.5">
-                            মন্তব্য: {loan.notes}
-                          </div>
-                        )}
-
-                        {loan.status !== 'closed' && (
-                          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
-                            <div className="text-xs text-slate-600">
-                              পরবর্তী কিস্তি: <span className="font-medium">{formatBanglaDate(loan.next_due_date)}</span> (
-                              <span className="font-mono tabular-nums">{formatBDT(loan.installment_amount)}</span>)
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => openPaymentModal(loan, activeLedger.member.phone)}
-                              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#F58220] hover:bg-orange-600 rounded-lg transition-colors whitespace-nowrap"
-                            >
-                              <CreditCard className="w-3.5 h-3.5" />
-                              অনলাইনে কিস্তি দিন
-                            </button>
-                          </div>
-                        )}
+                        <h3 className="text-lg font-bold text-slate-900">{prog.title}</h3>
+                        <p className="text-sm text-slate-600 leading-relaxed">{prog.summary}</p>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
 
-              {/* Installments History Table */}
-              <div>
-                <h3 className="text-base font-semibold text-slate-900 mb-3">কিস্তি পরিশোধের ইতিহাস</h3>
-                {activeLedger.installments.length === 0 ? (
-                  <p className="text-sm text-slate-500">এখনো কোনো কিস্তি জমা হয়নি।</p>
-                ) : (
-                  <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                        <tr>
-                          <th className="px-4 py-2.5 font-semibold">রসিদ নং</th>
-                          <th className="px-4 py-2.5 font-semibold">তারিখ</th>
-                          <th className="px-4 py-2.5 font-semibold">কিস্তি নং</th>
-                          <th className="px-4 py-2.5 font-semibold">মাধ্যম / TrxID</th>
-                          <th className="px-4 py-2.5 font-semibold text-right">টাকার পরিমাণ</th>
-                          <th className="px-4 py-2.5 font-semibold text-right">রসিদ</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {activeLedger.installments.map((ins) => (
-                          <tr key={ins.id} className="hover:bg-slate-50">
-                            <td className="px-4 py-2.5 font-mono text-slate-800">{ins.receipt_no}</td>
-                            <td className="px-4 py-2.5 text-slate-600">{formatBanglaDate(ins.paid_at)}</td>
-                            <td className="px-4 py-2.5 font-mono tabular-nums">{toBanglaDigits(ins.installment_no)} তম</td>
-                            <td className="px-4 py-2.5 uppercase text-slate-600">
-                              {ins.payment_method} {ins.trx_id ? `· ${ins.trx_id}` : ''}
-                            </td>
-                            <td className="px-4 py-2.5 text-right font-mono tabular-nums font-semibold text-[#0B5D38]">
-                              {formatBDT(ins.amount)}
-                            </td>
-                            <td className="px-4 py-2.5 text-right">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPrintData({
-                                    member: activeLedger.member,
-                                    loan: activeLedger.loans.find((l) => l.id === ins.loan_id) || activeLedger.loans[0],
-                                    installment: ins,
-                                    allInstallments: activeLedger.installments,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 text-[#0B5D38] hover:underline font-medium"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                                প্রিন্ট
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+        {/* SECTION: Where We Work (আমরা যেখানে কাজ করি) */}
+        <section id="where-we-work" className="py-16 bg-white border-b border-slate-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
+            <div className="lg:col-span-6">
+              <div className="h-full min-h-[280px] rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                <img
+                  src={siteContent.whereWeWork.imageUrl}
+                  alt={siteContent.whereWeWork.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
+              <div className="space-y-3">
+                <div className="text-xs font-semibold text-[#0B5D38]">{siteContent.whereWeWork.kicker}</div>
+                <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 text-balance">
+                  {siteContent.whereWeWork.title}
+                </h2>
+                <p className="text-base text-slate-600 leading-relaxed">
+                  {siteContent.whereWeWork.description}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                {siteContent.whereWeWork.regions.map((region, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium text-slate-800 flex items-center gap-2.5"
+                  >
+                    <MapPin className="w-4 h-4 text-[#F58220] shrink-0" />
+                    <span>{region}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION: Contact Us & Inquiry Form (যোগাযোগ) */}
+        <section id="contact" className="py-16 bg-slate-50">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-10">
+            <div className="lg:col-span-5 space-y-6">
+              <div className="space-y-2.5">
+                <div className="text-xs font-semibold text-[#0B5D38]">{siteContent.contact.kicker}</div>
+                <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 text-balance">
+                  {siteContent.contact.title}
+                </h2>
+                <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
+                  {siteContent.contact.description}
+                </p>
+              </div>
+
+              <div className="space-y-4 text-sm text-slate-700">
+                <div className="flex items-start gap-3">
+                  <MapPin className="w-4 h-4 text-[#0B5D38] mt-1 shrink-0" />
+                  <div>
+                    <div className="text-xs text-slate-500">প্রধান কার্যালয়</div>
+                    <div className="font-medium text-slate-900">{siteContent.contact.address}</div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Phone className="w-4 h-4 text-[#0B5D38] mt-1 shrink-0" />
+                  <div>
+                    <div className="text-xs text-slate-500">হটলাইন ও হোয়াটসঅ্যাপ</div>
+                    <div className="font-mono font-medium text-slate-900">{siteContent.contact.phone}</div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Mail className="w-4 h-4 text-[#0B5D38] mt-1 shrink-0" />
+                  <div>
+                    <div className="text-xs text-slate-500">ইমেইল</div>
+                    <div className="font-mono font-medium text-slate-900">{siteContent.contact.email}</div>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Clock className="w-4 h-4 text-[#0B5D38] mt-1 shrink-0" />
+                  <div>
+                    <div className="text-xs text-slate-500">অফিস সময়</div>
+                    <div className="font-medium text-slate-900">{siteContent.contact.hours}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7">
+              <form
+                onSubmit={handleContactSubmit}
+                className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-4"
+              >
+                <h3 className="text-lg font-bold text-slate-900">সরাসরি বার্তা পাঠান</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">আপনার নাম *</label>
+                    <input
+                      type="text"
+                      required
+                      value={contactForm.name}
+                      onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })}
+                      placeholder="পূর্ণ নাম লিখুন"
+                      className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">মোবাইল নম্বর *</label>
+                    <input
+                      type="text"
+                      required
+                      value={contactForm.phone}
+                      onChange={(e) => setContactForm({ ...contactForm, phone: e.target.value })}
+                      placeholder="017XXXXXXXX"
+                      className="w-full px-3.5 py-2.5 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">বিষয়</label>
+                  <input
+                    type="text"
+                    value={contactForm.subject}
+                    onChange={(e) => setContactForm({ ...contactForm, subject: e.target.value })}
+                    placeholder="যেমন: নতুন ঋণ আবেদন / কিস্তি সংক্রান্ত তথ্য"
+                    className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">আপনার বার্তা *</label>
+                  <textarea
+                    rows={4}
+                    required
+                    value={contactForm.message}
+                    onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })}
+                    placeholder="বিস্তারিত লিখুন..."
+                    className="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                {contactReply && (
+                  <div
+                    className={`p-3 rounded-lg text-xs border ${
+                      contactReply.ok
+                        ? 'bg-emerald-50 border-emerald-200 text-[#0B5D38]'
+                        : 'bg-red-50 border-red-200 text-red-700'
+                    }`}
+                  >
+                    {contactReply.text}
                   </div>
                 )}
-              </div>
-
-              {/* Pending Online Payment Requests */}
-              {activeLedger.pendingRequests.length > 0 && (
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900 mb-2">অনলাইন পেমেন্ট অনুরোধসমূহ</h3>
-                  <div className="space-y-2">
-                    {activeLedger.pendingRequests.map((pr) => (
-                      <div
-                        key={pr.id}
-                        className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                      >
-                        <div>
-                          <span className="font-mono font-semibold uppercase">{pr.method}</span> · TrxID:{' '}
-                          <span className="font-mono">{pr.trx_id}</span> ·{' '}
-                          <span className="font-mono tabular-nums font-semibold">{formatBDT(pr.amount)}</span>
-                        </div>
-                        <span
-                          className={`font-semibold ${
-                            pr.status === 'approved'
-                              ? 'text-[#0B5D38]'
-                              : pr.status === 'rejected'
-                              ? 'text-red-700'
-                              : 'text-amber-700'
-                          }`}
-                        >
-                          {pr.status === 'approved'
-                            ? 'অনুমোদিত'
-                            : pr.status === 'rejected'
-                            ? 'বাতিল'
-                            : 'এডমিন অনুমোদনের অপেক্ষায়'}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </section>
-        )}
-
-        {/* Services Section */}
-        <section id="how-it-works" className="max-w-7xl mx-auto px-4 sm:px-6 py-12">
-          <div className="mb-8">
-            <h2 className="text-2xl font-bold text-slate-900">কেন সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প?</h2>
-            <p className="text-sm text-slate-600 mt-1">স্বচ্ছতা, দ্রুত কিস্তি ব্যবস্থাপনা ও নিরাপদ বিনিয়োগ</p>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-2.5">
-              <FileText className="w-6 h-6 text-[#0B5D38]" />
-              <h3 className="text-base font-bold text-slate-900">ডিজিটাল কিস্তি ও ট্র্যাকিং</h3>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                প্রতিটি গ্রাহকের জন্য ইউনিক সদস্য আইডি ও শেয়ারযোগ্য ট্র্যাকিং লিংক—যেখান থেকে কিস্তি ও বকেয়া তাৎক্ষণিক দেখা যায়।
-              </p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-2.5">
-              <CreditCard className="w-6 h-6 text-[#F58220]" />
-              <h3 className="text-base font-bold text-slate-900">সহজ অনলাইন পেমেন্ট</h3>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                বিকাশ, নগদ, রকেট বা ব্যাংক ট্রান্সফারের মাধ্যমে ঘরে বসেই কিস্তি জমা দিন এবং এডমিন অনুমোদনের সাথে সাথে রসিদ পান।
-              </p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-2.5">
-              <Share2 className="w-6 h-6 text-[#0B5D38]" />
-              <h3 className="text-base font-bold text-slate-900">থার্মাল ও A4 প্রিন্ট + হোয়াটসঅ্যাপ</h3>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                মাঠ পর্যায়ে ৮০ মিমি থার্মাল পস রসিদ, অফিসের জন্য A4 স্টেটমেন্ট এবং এক ক্লিকে হোয়াটসঅ্যাপে কিস্তির তথ্য প্রেরণ।
-              </p>
+                <button
+                  type="submit"
+                  disabled={contactSending}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors"
+                >
+                  <Send className="w-4 h-4" />
+                  {contactSending ? 'পাঠানো হচ্ছে...' : 'বার্তা পাঠান'}
+                </button>
+              </form>
             </div>
           </div>
         </section>
       </main>
 
-      <footer className="bg-white border-t border-slate-200 py-6">
+      {/* Quiet Institutional Footer (Zero Admin/Staff Links on Front Page) */}
+      <footer className="bg-white border-t border-slate-200 py-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <div>© {toBanglaDigits(2026)} সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প · নতুন দিনের স্বপ্ন, আপনার পাশে আমরা</div>
-          <div className="flex items-center gap-4">
-            <button type="button" onClick={onNavigateAdmin} className="hover:text-[#0B5D38] font-medium">
-              স্টাফ ও এডমিন (/admin)
-            </button>
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/assets/aistudio/app-icon-favicon_77865b28.svg"
+              alt="সূর্যোদয়"
+              className="w-6 h-6 rounded object-contain"
+            />
+            <span>
+              © {toBanglaDigits(2026)} {siteContent.siteTitle} · {siteContent.motto}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-5">
+            <a href="#about" className="hover:text-[#0B5D38]">
+              আমাদের সম্পর্কে
+            </a>
+            <a href="#what-we-do" className="hover:text-[#0B5D38]">
+              আমরা যা করি
+            </a>
+            <a href="#where-we-work" className="hover:text-[#0B5D38]">
+              কর্মক্ষেত্র
+            </a>
+            <a href="#contact" className="hover:text-[#0B5D38]">
+              যোগাযোগ
+            </a>
             <button
               type="button"
               onClick={() => {
-                setAuthTab('login');
+                setAuthTab('register');
                 setAuthModalOpen(true);
               }}
-              className="hover:text-[#0B5D38] font-medium"
+              className="text-[#0B5D38] font-semibold hover:underline"
             >
-              বিনিয়োগকারী লগইন
+              নতুন গ্রাহক নিবন্ধন
             </button>
           </div>
         </div>
@@ -954,9 +1309,9 @@ export function PublicPortal({
                   </div>
 
                   <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-xs text-orange-900">
-                    {payMethod === 'bkash' && 'বিকাশ মার্চেন্ট / সেন্ড মানি নম্বর: 01700-000000 (সূর্যোদয়)'}
-                    {payMethod === 'nagad' && 'নগদ মার্চেন্ট / সেন্ড মানি নম্বর: 01700-000000 (সূর্যোদয়)'}
-                    {payMethod === 'rocket' && 'রকেট অ্যাকাউন্ট নম্বর: 01700-000000-5'}
+                    {payMethod === 'bkash' && `বিকাশ মার্চেন্ট / সেন্ড মানি নম্বর: ${siteContent.contact.bkashMerchant} (সূর্যোদয়)`}
+                    {payMethod === 'nagad' && `নগদ মার্চেন্ট / সেন্ড মানি নম্বর: ${siteContent.contact.nagadMerchant} (সূর্যোদয়)`}
+                    {payMethod === 'rocket' && `রকেট অ্যাকাউন্ট নম্বর: ${siteContent.contact.phone}-5`}
                     {payMethod === 'bank' && 'সোনালী ব্যাংক · হিসাব নং: 4401201029384 (সূর্যোদয় প্রকল্প)'}
                   </div>
 
@@ -1024,7 +1379,7 @@ export function PublicPortal({
         </div>
       )}
 
-      {/* Auth Modal (Login / Member Self-Registration) */}
+      {/* Customer Auth Modal (Customer Login / Member Self-Registration ONLY) */}
       {authModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md overflow-hidden shadow-xl">
@@ -1040,7 +1395,7 @@ export function PublicPortal({
                     authTab === 'login' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                   }`}
                 >
-                  সাইন-ইন
+                  গ্রাহক সাইন-ইন
                 </button>
                 <button
                   type="button"
@@ -1052,7 +1407,7 @@ export function PublicPortal({
                     authTab === 'register' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                   }`}
                 >
-                  গ্রাহক নিবন্ধন
+                  নতুন নিবন্ধন
                 </button>
               </div>
               <button
@@ -1068,14 +1423,14 @@ export function PublicPortal({
               <form onSubmit={handleLogin} className="p-5 space-y-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    মোবাইল নম্বর / ইমেইল / ইউজারনেম
+                    মোবাইল নম্বর / সদস্য নং / ইমেইল
                   </label>
                   <input
                     type="text"
                     required
                     value={loginId}
                     onChange={(e) => setLoginId(e.target.value)}
-                    placeholder="017XXXXXXXX বা ইমেইল বা ইউজারনেম"
+                    placeholder="017XXXXXXXX বা সদস্য আইডি"
                     className="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg"
                   />
                 </div>

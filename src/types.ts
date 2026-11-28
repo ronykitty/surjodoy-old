@@ -164,3 +164,65 @@ export interface TeamUserRecord {
   is_active: number;
   created_at: string;
 }
+
+export interface HeroSlide {
+  id: string;
+  title: string;
+  subtitle: string;
+  location: string;
+  imageUrl: string;
+}
+
+export interface ProgramItem {
+  code: string;
+  title: string;
+  summary: string;
+  highlight: string;
+  imageUrl: string;
+}
+
+export interface AboutPillar {
+  title: string;
+  description: string;
+}
+
+export interface SiteContent {
+  siteTitle: string;
+  motto: string;
+  heroBreadcrumb: string;
+  heroSlides: HeroSlide[];
+  about: {
+    kicker: string;
+    title: string;
+    description: string;
+    vision: string;
+    established: string;
+    imageUrl: string;
+    pillars: AboutPillar[];
+  };
+  whatWeDo: {
+    kicker: string;
+    title: string;
+    subtitle: string;
+    programs: ProgramItem[];
+  };
+  whereWeWork: {
+    kicker: string;
+    title: string;
+    description: string;
+    imageUrl: string;
+    regions: string[];
+  };
+  contact: {
+    kicker: string;
+    title: string;
+    description: string;
+    address: string;
+    phone: string;
+    whatsapp: string;
+    email: string;
+    hours: string;
+    bkashMerchant: string;
+    nagadMerchant: string;
+  };
+}

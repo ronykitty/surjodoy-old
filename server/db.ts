@@ -2,17 +2,170 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { Pool } from 'pg';
+import { DEFAULT_SITE_CONTENT } from './siteContent.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+const POSTGRES_CONN =
+  process.env.DATABASE_URL ||
+  process.env.POSTGRES_URL ||
+  process.env.POSTGRES_PRISMA_URL ||
+  process.env.POSTGRES_URL_NON_POOLING ||
+  '';
+
+export const IS_POSTGRES = Boolean(POSTGRES_CONN && POSTGRES_CONN.trim().length > 0);
+export const IS_VERCEL = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
+
+function resolveSqlitePath(): string {
+  if (IS_VERCEL) {
+    return '/tmp/surjodoy.db';
+  }
+  const dataDir = path.resolve(process.cwd(), 'data');
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
+  return path.join(dataDir, 'surjodoy.db');
 }
 
-export const DB_PATH = path.join(DATA_DIR, 'surjodoy.db');
-export const db = new DatabaseSync(DB_PATH);
+export const DB_PATH = IS_POSTGRES ? 'supabase-postgres' : resolveSqlitePath();
 
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+let sqliteDb: DatabaseSync | null = null;
+let pgPool: Pool | null = null;
+let initPromise: Promise<void> | null = null;
+
+function getSqlite(): DatabaseSync {
+  if (!sqliteDb) {
+    sqliteDb = new DatabaseSync(resolveSqlitePath());
+    sqliteDb.exec('PRAGMA journal_mode = WAL;');
+    sqliteDb.exec('PRAGMA foreign_keys = ON;');
+  }
+  return sqliteDb;
+}
+
+function getPgPool(): Pool {
+  if (!pgPool) {
+    const isLocal = POSTGRES_CONN.includes('localhost') || POSTGRES_CONN.includes('127.0.0.1');
+    pgPool = new Pool({
+      connectionString: POSTGRES_CONN,
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+      max: 5,
+      connectionTimeoutMillis: 10000,
+      idleTimeoutMillis: 20000,
+    });
+  }
+  return pgPool;
+}
+
+function toPgPlaceholders(sql: string): string {
+  let idx = 0;
+  let inSingleQuote = false;
+  let out = '';
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (ch === "'") {
+      inSingleQuote = !inSingleQuote;
+      out += ch;
+    } else if (ch === '?' && !inSingleQuote) {
+      idx += 1;
+      out += `$${idx}`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+export async function dbGet<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | undefined> {
+  if (IS_POSTGRES) {
+    const pool = getPgPool();
+    const res = await pool.query(toPgPlaceholders(sql), params);
+    return (res.rows[0] as T | undefined) ?? undefined;
+  }
+  const row = getSqlite().prepare(sql).get(...(params as never[]));
+  return (row as T | undefined) ?? undefined;
+}
+
+export async function dbAll<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+  if (IS_POSTGRES) {
+    const pool = getPgPool();
+    const res = await pool.query(toPgPlaceholders(sql), params);
+    return res.rows as T[];
+  }
+  return getSqlite().prepare(sql).all(...(params as never[])) as T[];
+}
+
+export async function dbRun(sql: string, params: unknown[] = []): Promise<void> {
+  if (IS_POSTGRES) {
+    const pool = getPgPool();
+    await pool.query(toPgPlaceholders(sql), params);
+    return;
+  }
+  getSqlite().prepare(sql).run(...(params as never[]));
+}
+
+export async function dbInsert(sql: string, params: unknown[] = []): Promise<number> {
+  if (IS_POSTGRES) {
+    const pool = getPgPool();
+    const trimmed = sql.trim().replace(/;+$/, '');
+    const pgSql = /\bRETURNING\b/i.test(trimmed) ? toPgPlaceholders(trimmed) : `${toPgPlaceholders(trimmed)} RETURNING id`;
+    const res = await pool.query(pgSql, params);
+    return Number(res.rows[0]?.id || 0);
+  }
+  const res = getSqlite().prepare(sql).run(...(params as never[]));
+  return Number(res.lastInsertRowid);
+}
+
+export async function runReadOnlySql(cleanedQuery: string): Promise<Array<Record<string, unknown>>> {
+  if (IS_POSTGRES) {
+    const pool = getPgPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN TRANSACTION READ ONLY');
+      const res = await client.query(cleanedQuery);
+      await client.query('COMMIT');
+      return res.rows as Array<Record<string, unknown>>;
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+  const roDb = new DatabaseSync(resolveSqlitePath(), { readOnly: true });
+  try {
+    return roDb.prepare(cleanedQuery).all() as Array<Record<string, unknown>>;
+  } finally {
+    roDb.close();
+  }
+}
+
+export async function getDbTablesInfo(): Promise<Array<{ name: string; sql: string; count: number }>> {
+  if (IS_POSTGRES) {
+    const rows = await dbAll<{ table_name: string }>(
+      "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name"
+    );
+    const out: Array<{ name: string; sql: string; count: number }> = [];
+    for (const r of rows) {
+      const safeName = r.table_name.replace(/"/g, '');
+      const cnt = await dbGet<{ c: string | number }>(`SELECT COUNT(*) as c FROM "${safeName}"`);
+      out.push({ name: r.table_name, sql: `PostgreSQL public.${r.table_name}`, count: Number(cnt?.c || 0) });
+    }
+    return out;
+  }
+
+  const tables = getSqlite()
+    .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    .all() as Array<{ name: string; sql: string }>;
+  return tables.map((t) => {
+    const r = getSqlite()
+      .prepare(`SELECT COUNT(*) as c FROM "${t.name.replace(/"/g, '')}"`)
+      .get() as { c: number };
+    return { name: t.name, sql: t.sql, count: Number(r.c || 0) };
+  });
+}
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -130,14 +283,425 @@ function addMonthsIso(dateStr: string, months: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function ensureColumn(table: string, column: string, definition: string): void {
+export function loadPdfSeed(): PdfSeedPayload | null {
+  const candidates = [
+    path.resolve(process.cwd(), 'server', 'pdf-seed.json'),
+    new URL('./pdf-seed.json', import.meta.url).pathname,
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      return JSON.parse(fs.readFileSync(p, 'utf8')) as PdfSeedPayload;
+    }
+  }
+  return null;
+}
+
+async function initPostgresSchemaAndSeed(): Promise<void> {
+  const pool = getPgPool();
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id BIGSERIAL PRIMARY KEY,
+      email TEXT UNIQUE,
+      username TEXT UNIQUE,
+      phone TEXT,
+      password_hash TEXT,
+      full_name TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'viewer',
+      photo_url TEXT DEFAULT '',
+      permissions_json TEXT DEFAULT '{}',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS members (
+      id BIGSERIAL PRIMARY KEY,
+      member_no TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      father_or_husband TEXT DEFAULT '',
+      phone TEXT NOT NULL,
+      email TEXT DEFAULT '',
+      nid TEXT DEFAULT '',
+      address TEXT DEFAULT '',
+      occupation TEXT DEFAULT '',
+      photo_url TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'active',
+      joined_at TEXT NOT NULL,
+      created_by TEXT DEFAULT 'system'
+    );
+
+    CREATE TABLE IF NOT EXISTS loans (
+      id BIGSERIAL PRIMARY KEY,
+      member_id BIGINT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      loan_code TEXT UNIQUE NOT NULL,
+      principal_amount DOUBLE PRECISION NOT NULL,
+      interest_rate DOUBLE PRECISION NOT NULL DEFAULT 20,
+      total_payable DOUBLE PRECISION NOT NULL,
+      installment_amount DOUBLE PRECISION NOT NULL,
+      total_installments INTEGER NOT NULL,
+      paid_installments INTEGER NOT NULL DEFAULT 0,
+      paid_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+      frequency TEXT NOT NULL DEFAULT 'monthly',
+      start_date TEXT NOT NULL,
+      next_due_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      purpose TEXT DEFAULT '',
+      guarantor_name TEXT DEFAULT '',
+      guarantor_phone TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS installments (
+      id BIGSERIAL PRIMARY KEY,
+      loan_id BIGINT NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+      member_id BIGINT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      installment_no INTEGER NOT NULL,
+      amount DOUBLE PRECISION NOT NULL,
+      paid_at TEXT NOT NULL,
+      payment_method TEXT NOT NULL DEFAULT 'cash',
+      trx_id TEXT DEFAULT '',
+      collected_by TEXT NOT NULL,
+      receipt_no TEXT UNIQUE NOT NULL,
+      notes TEXT DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_requests (
+      id BIGSERIAL PRIMARY KEY,
+      member_id BIGINT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      loan_id BIGINT NOT NULL REFERENCES loans(id) ON DELETE CASCADE,
+      amount DOUBLE PRECISION NOT NULL,
+      method TEXT NOT NULL,
+      sender_phone TEXT NOT NULL,
+      trx_id TEXT NOT NULL,
+      notes TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      reviewed_by TEXT DEFAULT '',
+      reviewed_at TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS investors (
+      id BIGSERIAL PRIMARY KEY,
+      user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+      investor_code TEXT UNIQUE NOT NULL,
+      full_name TEXT NOT NULL,
+      father_name TEXT DEFAULT '',
+      nid TEXT DEFAULT '',
+      username TEXT UNIQUE NOT NULL,
+      phone TEXT DEFAULT '',
+      email TEXT DEFAULT '',
+      photo_url TEXT DEFAULT '',
+      initial_capital DOUBLE PRECISION NOT NULL DEFAULT 0,
+      monthly_savings DOUBLE PRECISION NOT NULL DEFAULT 0,
+      invested_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+      share_percent DOUBLE PRECISION NOT NULL DEFAULT 0,
+      total_profit_earned DOUBLE PRECISION NOT NULL DEFAULT 0,
+      profit_withdrawn DOUBLE PRECISION NOT NULL DEFAULT 0,
+      joined_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active'
+    );
+
+    CREATE TABLE IF NOT EXISTS investor_transactions (
+      id BIGSERIAL PRIMARY KEY,
+      investor_id BIGINT NOT NULL REFERENCES investors(id) ON DELETE CASCADE,
+      tx_type TEXT NOT NULL,
+      amount DOUBLE PRECISION NOT NULL,
+      note TEXT DEFAULT '',
+      tx_date TEXT NOT NULL,
+      recorded_by TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS other_ledger (
+      id BIGSERIAL PRIMARY KEY,
+      entry_type TEXT NOT NULL,
+      serial_no INTEGER NOT NULL DEFAULT 0,
+      entry_month TEXT DEFAULT '',
+      description TEXT NOT NULL,
+      amount DOUBLE PRECISION NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id BIGSERIAL PRIMARY KEY,
+      actor_email TEXT NOT NULL,
+      actor_name TEXT NOT NULL,
+      actor_role TEXT NOT NULL,
+      action TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT DEFAULT '',
+      details TEXT NOT NULL,
+      before_json TEXT DEFAULT '',
+      after_json TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id BIGSERIAL PRIMARY KEY,
+      member_id BIGINT,
+      channel TEXT NOT NULL DEFAULT 'whatsapp',
+      recipient_phone TEXT NOT NULL,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS site_settings (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      updated_by TEXT DEFAULT 'system',
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  const existingSiteContent = await dbGet<{ key: string }>("SELECT key FROM site_settings WHERE key = 'site_content'");
+  if (!existingSiteContent) {
+    await dbRun(
+      `INSERT INTO site_settings (key, value_json, updated_by) VALUES ('site_content', ?, 'system')`,
+      [JSON.stringify(DEFAULT_SITE_CONTENT)]
+    );
+  }
+
+  const existingSuper = await dbGet<{ id: number }>('SELECT id FROM users WHERE LOWER(email) = LOWER(?)', [
+    'burhanuddinrony@gmail.com',
+  ]);
+  if (!existingSuper) {
+    await dbRun(
+      `INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
+       VALUES (?, ?, ?, NULL, ?, 'superadmin', ?, ?, 1)`,
+      [
+        'burhanuddinrony@gmail.com',
+        'burhanuddinrony',
+        '01700000000',
+        'বোরহান উদ্দিন রনি (প্রধান এডমিন)',
+        '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
+        JSON.stringify({ all: true, sqlConsole: true, manageRoles: true, approvePayments: true, editLoans: true, exportReports: true }),
+      ]
+    );
+  }
+
+  const hasLoan = await dbGet<{ id: number }>("SELECT id FROM loans WHERE loan_code = 'J1/25'");
+  const otherCntRow = await dbGet<{ cnt: string | number }>('SELECT COUNT(*) as cnt FROM other_ledger');
+  if (hasLoan && Number(otherCntRow?.cnt || 0) > 0) return;
+
+  const seed = loadPdfSeed();
+  if (!seed) return;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`
+      TRUNCATE TABLE installments, payment_requests, loans, members, investor_transactions, investors, other_ledger RESTART IDENTITY CASCADE
+    `);
+    await client.query("DELETE FROM users WHERE LOWER(COALESCE(email, '')) != 'burhanuddinrony@gmail.com'");
+
+    await client.query(
+      `INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
+       VALUES ($1, $2, $3, NULL, $4, 'admin', $5, $6, 1)`,
+      [
+        'faysal.admin@surjodoy.org',
+        'faysal_admin',
+        '01710000001',
+        'মোঃ ফয়সাল (উদ্যোক্তা ও এডমিন)',
+        '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
+        JSON.stringify({ collectInstallments: true, addMembers: true, approvePayments: true, viewReports: true }),
+      ]
+    );
+
+    let firstActiveMemberId: number | null = null;
+    let firstActiveLoanId: number | null = null;
+    let firstActivePhone = '';
+
+    for (const row of seed.loans) {
+      const collectorMatch = /\((Faysal|Noman|Tajul|Ikbal|Mikail)\)/i.exec(row.name);
+      const collectorName = collectorMatch ? collectorMatch[1] : 'সূর্যোদয় মাঠ কর্মকর্তা';
+      const photoUrl =
+        /বেগম|আক্তার|খাতুন|মরিয়ম|সাহেরা|শিরিনা|সেলিনা|খাদিজা|তাছলিমা|কুলসুম|রেহেনা/.test(row.name)
+          ? '/src/assets/images/member_portrait_female_1_1795846316583.jpg'
+          : '/src/assets/images/member_portrait_male_1_1795846315826.jpg';
+
+      const mRes = await client.query(
+        `INSERT INTO members (member_no, name, father_or_husband, phone, email, nid, address, occupation, photo_url, status, joined_at, created_by)
+         VALUES ($1, $2, '', $3, '', '', $4, $5, $6, $7, $8, 'pdf-import') RETURNING id`,
+        [
+          row.memberNo,
+          row.name,
+          row.phone,
+          row.address,
+          'ক্ষুদ্র ব্যবসা ও ব্যক্তিগত ঋণ',
+          photoUrl,
+          row.status === 'closed' ? 'completed' : 'active',
+          row.issueDate,
+        ]
+      );
+      const memberId = Number(mRes.rows[0].id);
+
+      const instCount = row.installments.length;
+      const totalInst = row.status === 'closed' ? Math.max(1, instCount) : Math.max(10, instCount);
+      const instAmount = Math.round(row.totalPayable / totalInst);
+      const lastPaidDate = instCount > 0 ? row.installments[instCount - 1].date : row.issueDate;
+      const nextDueDate = row.status === 'closed' ? lastPaidDate : addMonthsIso(lastPaidDate, 1);
+
+      const lRes = await client.query(
+        `INSERT INTO loans (
+          member_id, loan_code, principal_amount, interest_rate, total_payable,
+          installment_amount, total_installments, paid_installments, paid_amount,
+          frequency, start_date, next_due_date, status, purpose, guarantor_name, guarantor_phone, notes
+        ) VALUES ($1, $2, $3, 20, $4, $5, $6, $7, $8, 'monthly', $9, $10, $11, $12, '', '', $13) RETURNING id`,
+        [
+          memberId,
+          row.loanCode,
+          row.principal,
+          row.totalPayable,
+          instAmount,
+          totalInst,
+          instCount,
+          row.totalPaid,
+          row.issueDate,
+          nextDueDate,
+          row.status,
+          row.address ? `${row.address} এলাকার ঋণ হিসাব` : 'ক্ষুদ্রঋণ প্রকল্প',
+          row.notes || '',
+        ]
+      );
+      const loanId = Number(lRes.rows[0].id);
+
+      if (!firstActiveLoanId && row.status === 'active' && row.hasRealPhone) {
+        firstActiveMemberId = memberId;
+        firstActiveLoanId = loanId;
+        firstActivePhone = row.phone;
+      }
+
+      for (let kIdx = 0; kIdx < row.installments.length; kIdx++) {
+        const inst = row.installments[kIdx];
+        const instNo = kIdx + 1;
+        const receiptNo = `SRJ-${row.loanCode.replace('/', '')}-${String(instNo).padStart(2, '0')}`;
+        await client.query(
+          `INSERT INTO installments (loan_id, member_id, installment_no, amount, paid_at, payment_method, trx_id, collected_by, receipt_no, notes)
+           VALUES ($1, $2, $3, $4, $5, 'cash', '', $6, $7, $8)`,
+          [loanId, memberId, instNo, inst.amount, inst.date, collectorName, receiptNo, `${instNo} নং কিস্তি আদায় (পিডিএফ লেজার)`]
+        );
+      }
+    }
+
+    if (firstActiveMemberId && firstActiveLoanId) {
+      await client.query(
+        `INSERT INTO payment_requests (member_id, loan_id, amount, method, sender_phone, trx_id, notes, status)
+         VALUES ($1, $2, 4000, 'bkash', $3, 'BKS26112201', 'চলমান কিস্তির অনলাইন পেমেন্ট যাচাই অনুরোধ', 'pending')`,
+        [firstActiveMemberId, firstActiveLoanId, firstActivePhone]
+      );
+    }
+
+    const realizedProfitPool = seed.meta.completedProfitNote || 247500;
+    const investorIdMap: Record<string, number> = {};
+
+    for (let idx = 0; idx < seed.founders.length; idx++) {
+      const f = seed.founders[idx];
+      const photo =
+        idx % 2 === 0
+          ? '/src/assets/images/investor_portrait_male_1_1795846315893.jpg'
+          : '/src/assets/images/member_portrait_male_1_1795846315826.jpg';
+      const uRes = await client.query(
+        `INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
+         VALUES (NULL, $1, '', NULL, $2, 'investor', $3, '{"investorPortal":true}', 1) RETURNING id`,
+        [f.username, f.fullName, photo]
+      );
+      const userId = Number(uRes.rows[0].id);
+      const estProfit = Math.round((realizedProfitPool * f.sharePercent) / 100);
+
+      const iRes = await client.query(
+        `INSERT INTO investors (
+          user_id, investor_code, full_name, father_name, nid, username, phone, email, photo_url,
+          initial_capital, monthly_savings, invested_amount, share_percent, total_profit_earned, profit_withdrawn, joined_at, status
+        ) VALUES ($1, $2, $3, $4, $5, $6, '', '', $7, $8, $9, $10, $11, $12, 0, '2025-01-01', 'active') RETURNING id`,
+        [
+          userId,
+          f.code,
+          f.fullName,
+          f.fatherName,
+          f.nid,
+          f.username,
+          photo,
+          f.initialCapital,
+          f.monthlySavings,
+          f.totalCapital,
+          f.sharePercent,
+          estProfit,
+        ]
+      );
+      const invId = Number(iRes.rows[0].id);
+      investorIdMap[f.key] = invId;
+
+      await client.query(
+        `INSERT INTO investor_transactions (investor_id, tx_type, amount, note, tx_date, recorded_by)
+         VALUES ($1, 'deposit', $2, 'প্রাথমিক এককালীন মূলধন (জানুয়ারি ২০২৫)', '2025-01-01', 'system')`,
+        [invId, f.initialCapital]
+      );
+      if (estProfit > 0) {
+        await client.query(
+          `INSERT INTO investor_transactions (investor_id, tx_type, amount, note, tx_date, recorded_by)
+           VALUES ($1, 'profit', $2, 'সম্পন্ন ঋণের আনুপাতিক অর্জিত মুনাফা অংশ', '2026-11-22', 'system')`,
+          [invId, estProfit]
+        );
+      }
+    }
+
+    for (const sav of seed.founderMonthlySavings) {
+      const txDate = parseShortMonthToIso(sav.month);
+      for (const k of ['faysal', 'noman', 'tajul', 'ikbal', 'mikail'] as const) {
+        const amt = sav[k];
+        if (amt > 0 && investorIdMap[k]) {
+          await client.query(
+            `INSERT INTO investor_transactions (investor_id, tx_type, amount, note, tx_date, recorded_by)
+             VALUES ($1, 'deposit', $2, $3, $4, 'system')`,
+            [investorIdMap[k], amt, `মাসিক সঞ্চয় (${sav.month})`, txDate]
+          );
+        }
+      }
+    }
+
+    for (const inc of seed.otherIncome) {
+      await client.query(
+        `INSERT INTO other_ledger (entry_type, serial_no, entry_month, description, amount)
+         VALUES ('income', $1, $2, $3, $4)`,
+        [inc.serial, inc.month, inc.description, inc.amount]
+      );
+    }
+    for (const exp of seed.otherExpense) {
+      await client.query(
+        `INSERT INTO other_ledger (entry_type, serial_no, entry_month, description, amount)
+         VALUES ('expense', $1, $2, $3, $4)`,
+        [exp.serial, exp.month, exp.description, exp.amount]
+      );
+    }
+
+    await client.query(
+      `INSERT INTO audit_logs (actor_email, actor_name, actor_role, action, entity_type, entity_id, details)
+       VALUES ($1, $2, 'superadmin', 'OFFICIAL_LEDGER_IMPORT', 'ledger', '21-NOV-2026-PDF', $3)`,
+      [
+        'burhanuddinrony@gmail.com',
+        'বোরহান উদ্দিন রনি',
+        'অফিশিয়াল পিডিএফ হিসাব (১৬১টি ঋণ ৳৬১,৯৫,০০০ বিতরণ, ৫ উদ্যোক্তার ৳১৩,৬১,০০০ পুঁজি ও অন্যান্য আয়-ব্যয়) ডাটাবেজে সম্পূর্ণ সংযুক্ত হয়েছে।',
+      ]
+    );
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+function ensureSqliteColumn(db: DatabaseSync, table: string, column: string, definition: string): void {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === column)) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
   }
 }
 
-export function initDatabase(): void {
+function initSqliteSchemaAndSeed(): void {
+  const db = getSqlite();
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -291,20 +855,30 @@ export function initDatabase(): void {
       status TEXT NOT NULL DEFAULT 'queued',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS site_settings (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      updated_by TEXT DEFAULT 'system',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
-  // Safe schema evolution for pre-existing DB files
-  ensureColumn('loans', 'notes', "TEXT DEFAULT ''");
-  ensureColumn('investors', 'father_name', "TEXT DEFAULT ''");
-  ensureColumn('investors', 'nid', "TEXT DEFAULT ''");
-  ensureColumn('investors', 'initial_capital', 'REAL NOT NULL DEFAULT 0');
-  ensureColumn('investors', 'monthly_savings', 'REAL NOT NULL DEFAULT 0');
+  const existingSqliteSite = db
+    .prepare("SELECT key FROM site_settings WHERE key = 'site_content'")
+    .get() as { key: string } | undefined;
+  if (!existingSqliteSite) {
+    db.prepare(`INSERT INTO site_settings (key, value_json, updated_by) VALUES ('site_content', ?, 'system')`).run(
+      JSON.stringify(DEFAULT_SITE_CONTENT)
+    );
+  }
 
-  seedOrMigrateOfficialPdfLedger();
-}
+  ensureSqliteColumn(db, 'loans', 'notes', "TEXT DEFAULT ''");
+  ensureSqliteColumn(db, 'investors', 'father_name', "TEXT DEFAULT ''");
+  ensureSqliteColumn(db, 'investors', 'nid', "TEXT DEFAULT ''");
+  ensureSqliteColumn(db, 'investors', 'initial_capital', 'REAL NOT NULL DEFAULT 0');
+  ensureSqliteColumn(db, 'investors', 'monthly_savings', 'REAL NOT NULL DEFAULT 0');
 
-function seedOrMigrateOfficialPdfLedger(): void {
-  // Always ensure Superadmin account exists (and preserve any claimed password_hash)
   const existingSuper = db
     .prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)')
     .get('burhanuddinrony@gmail.com') as { id: number } | undefined;
@@ -317,29 +891,21 @@ function seedOrMigrateOfficialPdfLedger(): void {
       'burhanuddinrony@gmail.com',
       'burhanuddinrony',
       '01700000000',
-      'বোরহান উদ্দিন রনি (সুপার এডমিন)',
+      'বোরহান উদ্দিন রনি (প্রধান এডমিন)',
       '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
       JSON.stringify({ all: true, sqlConsole: true, manageRoles: true, approvePayments: true, editLoans: true, exportReports: true })
     );
   }
 
-  // Check if official PDF ledger (loan J1/25) is already seeded
   const hasRealPdfLoan = db.prepare("SELECT id FROM loans WHERE loan_code = 'J1/25'").get();
   const hasOtherLedger = (db.prepare('SELECT COUNT(*) as cnt FROM other_ledger').get() as { cnt: number }).cnt > 0;
-  if (hasRealPdfLoan && hasOtherLedger) {
-    return;
-  }
+  if (hasRealPdfLoan && hasOtherLedger) return;
 
-  const seedPath = path.resolve(process.cwd(), 'server', 'pdf-seed.json');
-  if (!fs.existsSync(seedPath)) {
-    return;
-  }
-
-  const seed = JSON.parse(fs.readFileSync(seedPath, 'utf8')) as PdfSeedPayload;
+  const seed = loadPdfSeed();
+  if (!seed) return;
 
   db.exec('BEGIN IMMEDIATE;');
   try {
-    // Clear previous placeholder seed data while keeping superadmin credentials intact
     db.exec(`
       DELETE FROM installments;
       DELETE FROM payment_requests;
@@ -351,25 +917,21 @@ function seedOrMigrateOfficialPdfLedger(): void {
       DELETE FROM users WHERE LOWER(COALESCE(email, '')) != 'burhanuddinrony@gmail.com';
     `);
 
-    const insertStaffUser = db.prepare(`
+    db.prepare(`
       INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
-      VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 1)
-    `);
-
-    // Add default staff/field officer profiles aligned with the PDF's field collectors
-    insertStaffUser.run(
+      VALUES (?, ?, ?, NULL, ?, 'admin', ?, ?, 1)
+    `).run(
       'faysal.admin@surjodoy.org',
       'faysal_admin',
       '01710000001',
       'মোঃ ফয়সাল (উদ্যোক্তা ও এডমিন)',
-      'admin',
       '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
       JSON.stringify({ collectInstallments: true, addMembers: true, approvePayments: true, viewReports: true })
     );
 
     const insertMember = db.prepare(`
       INSERT INTO members (member_no, name, father_or_husband, phone, email, nid, address, occupation, photo_url, status, joined_at, created_by)
-      VALUES (?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, 'pdf-import')
+      VALUES (?, ?, '', ?, '', '', ?, ?, ?, ?, ?, 'pdf-import')
     `);
 
     const insertLoan = db.prepare(`
@@ -397,17 +959,15 @@ function seedOrMigrateOfficialPdfLedger(): void {
           ? '/src/assets/images/member_portrait_female_1_1795846316583.jpg'
           : '/src/assets/images/member_portrait_male_1_1795846315826.jpg';
 
-      const memberStatus = row.status === 'closed' ? 'completed' : 'active';
       const mRes = insertMember.run(
         row.memberNo,
         row.name,
-        '',
         row.phone,
         row.address,
         'ক্ষুদ্র ব্যবসা ও ব্যক্তিগত ঋণ',
         photoUrl,
-        memberStatus,
-        row.issueDate,
+        row.status === 'closed' ? 'completed' : 'active',
+        row.issueDate
       );
       const memberId = Number(mRes.lastInsertRowid);
 
@@ -456,7 +1016,6 @@ function seedOrMigrateOfficialPdfLedger(): void {
       });
     }
 
-    // Seed one sample pending online payment request linked to a real active borrower
     if (firstActiveMemberId && firstActiveLoanId) {
       db.prepare(`
         INSERT INTO payment_requests (member_id, loan_id, amount, method, sender_phone, trx_id, notes, status)
@@ -464,7 +1023,6 @@ function seedOrMigrateOfficialPdfLedger(): void {
       `).run(firstActiveMemberId, firstActiveLoanId, firstActivePhone);
     }
 
-    // Seed the 5 official Founders / Investors + 22 months of savings (৳11,50,000 + ৳2,11,000 = ৳13,61,000)
     const insertInvUser = db.prepare(`
       INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
       VALUES (NULL, ?, '', NULL, ?, 'investor', ?, '{"investorPortal":true}', 1)
@@ -480,7 +1038,6 @@ function seedOrMigrateOfficialPdfLedger(): void {
       VALUES (?, ?, ?, ?, ?, 'system')
     `);
 
-    // Estimated proportional share from completed-loan realized profit note (৳2,47,500)
     const realizedProfitPool = seed.meta.completedProfitNote || 247500;
     const investorIdMap: Record<string, number> = {};
 
@@ -526,7 +1083,6 @@ function seedOrMigrateOfficialPdfLedger(): void {
       });
     }
 
-    // Seed Other Income (137 rows, ৳40,500) & Other Expense (143 rows, ৳41,550)
     const insertOther = db.prepare(`
       INSERT INTO other_ledger (entry_type, serial_no, entry_month, description, amount)
       VALUES (?, ?, ?, ?, ?)
@@ -540,15 +1096,11 @@ function seedOrMigrateOfficialPdfLedger(): void {
 
     db.prepare(`
       INSERT INTO audit_logs (actor_email, actor_name, actor_role, action, entity_type, entity_id, details)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, 'superadmin', 'OFFICIAL_LEDGER_IMPORT', 'ledger', '21-NOV-2026-PDF', ?)
     `).run(
       'burhanuddinrony@gmail.com',
       'বোরহান উদ্দিন রনি',
-      'superadmin',
-      'OFFICIAL_LEDGER_IMPORT',
-      'ledger',
-      '21-NOV-2026-PDF',
-      `অফিশিয়াল পিডিএফ হিসাব (১৬১টি ঋণ ৳৬১,৯৫,০০০ বিতরণ, ৫ উদ্যোক্তার ৳১৩,৬১,০০০ পুঁজি ও অন্যান্য আয়-ব্যয়) ডাটাবেজে সম্পূর্ণ সংযুক্ত হয়েছে।`
+      'অফিশিয়াল পিডিএফ হিসাব (১৬১টি ঋণ ৳৬১,৯৫,০০০ বিতরণ, ৫ উদ্যোক্তার ৳১৩,৬১,০০০ পুঁজি ও অন্যান্য আয়-ব্যয়) ডাটাবেজে সম্পূর্ণ সংযুক্ত হয়েছে।'
     );
 
     db.exec('COMMIT;');
@@ -558,7 +1110,23 @@ function seedOrMigrateOfficialPdfLedger(): void {
   }
 }
 
-export function logAudit(params: {
+export async function initDatabase(): Promise<void> {
+  if (!initPromise) {
+    initPromise = (async () => {
+      if (IS_POSTGRES) {
+        await initPostgresSchemaAndSeed();
+      } else {
+        initSqliteSchemaAndSeed();
+      }
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  return initPromise;
+}
+
+export async function logAudit(params: {
   actorEmail: string;
   actorName: string;
   actorRole: string;
@@ -568,19 +1136,20 @@ export function logAudit(params: {
   details: string;
   beforeObj?: unknown;
   afterObj?: unknown;
-}): void {
-  db.prepare(`
-    INSERT INTO audit_logs (actor_email, actor_name, actor_role, action, entity_type, entity_id, details, before_json, after_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    params.actorEmail,
-    params.actorName,
-    params.actorRole,
-    params.action,
-    params.entityType,
-    params.entityId,
-    params.details,
-    params.beforeObj ? JSON.stringify(params.beforeObj) : '',
-    params.afterObj ? JSON.stringify(params.afterObj) : ''
+}): Promise<void> {
+  await dbRun(
+    `INSERT INTO audit_logs (actor_email, actor_name, actor_role, action, entity_type, entity_id, details, before_json, after_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      params.actorEmail,
+      params.actorName,
+      params.actorRole,
+      params.action,
+      params.entityType,
+      params.entityId,
+      params.details,
+      params.beforeObj ? JSON.stringify(params.beforeObj) : '',
+      params.afterObj ? JSON.stringify(params.afterObj) : '',
+    ]
   );
 }

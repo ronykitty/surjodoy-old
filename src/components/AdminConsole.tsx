@@ -9,21 +9,26 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Globe,
+  Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   Plus,
   Printer,
+  Save,
   Search,
   ShieldCheck,
   Terminal,
+  Trash2,
   Upload,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
 import { convertBijoyToUnicode, formatBDT, formatBanglaDate, toBanglaDigits } from '../lib/bijoy';
+import { CLIENT_DEFAULT_SITE_CONTENT } from '../lib/defaultSiteContent';
 import { ParsedLedgerRow, extractTextFromPdfFile, parseLedgerTextToRows } from '../lib/pdfImport';
 import { SUPABASE_URL, checkSupabaseConnectivity } from '../lib/supabase';
 import {
@@ -36,6 +41,7 @@ import {
   MemberRecord,
   OtherLedgerEntry,
   PaymentRequestRecord,
+  SiteContent,
   TeamUserRecord,
 } from '../types';
 import { AvatarImg } from './AvatarImg';
@@ -51,6 +57,7 @@ type AdminTab =
   | 'import'
   | 'reports'
   | 'audit'
+  | 'cms'
   | 'roles'
   | 'sql';
 
@@ -72,11 +79,15 @@ export function AdminConsole({
   onOpenInvestorPortal,
 }: AdminConsoleProps) {
   const [authStatus, setAuthStatus] = useState<{
-    needsSuperadminClaim: boolean;
-    superadminEmail: string;
+    needsInitialAdminSetup: boolean;
+    hasEnvPasscode?: boolean;
+    dbEngine?: 'postgres' | 'sqlite';
+    isVercel?: boolean;
   } | null>(null);
+  const [showStandardLogin, setShowStandardLogin] = useState(false);
 
   // Login / First-run Claim State
+  const [claimEmail, setClaimEmail] = useState('');
   const [claimPassword, setClaimPassword] = useState('');
   const [loginId, setLoginId] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -209,15 +220,23 @@ export function AdminConsole({
     supabaseDdl: string;
     nodeVersion: string;
     dbPath: string;
+    dbEngine?: 'postgres' | 'sqlite';
+    isVercel?: boolean;
   } | null>(null);
   const [supabaseCheck, setSupabaseCheck] = useState<{ connected: boolean; detail: string } | null>(null);
 
   // Print Modal
   const [printData, setPrintData] = useState<PrintableReceiptData | null>(null);
 
+  // Site CMS State (Admin & Superadmin)
+  const [cmsContent, setCmsContent] = useState<SiteContent>(CLIENT_DEFAULT_SITE_CONTENT);
+  const [cmsSaving, setCmsSaving] = useState(false);
+  const [cmsSaveMsg, setCmsSaveMsg] = useState('');
+
   const isStaffAccess =
     authUser && ['superadmin', 'admin', 'staff', 'viewer'].includes(authUser.role);
   const isSuperadmin = authUser?.role === 'superadmin';
+  const isAdminAccess = authUser?.role === 'superadmin' || authUser?.role === 'admin';
   const canMutate = authUser && ['superadmin', 'admin', 'staff'].includes(authUser.role);
 
   useEffect(() => {
@@ -239,18 +258,20 @@ export function AdminConsole({
     if (!authToken || !isStaffAccess) return;
     setLoadingData(true);
     try {
-      const [ovRes, memRes, invRes, audRes, ledRes] = await Promise.all([
+      const [ovRes, memRes, invRes, audRes, ledRes, cmsRes] = await Promise.all([
         fetch('/api/admin/overview', { headers: authHeaders }),
         fetch('/api/admin/members', { headers: authHeaders }),
         fetch('/api/admin/investors', { headers: authHeaders }),
         fetch('/api/admin/audit-logs', { headers: authHeaders }),
         fetch('/api/admin/other-ledger', { headers: authHeaders }),
+        fetch('/api/public/site-content'),
       ]);
       if (ovRes.ok) setOverview(await ovRes.json());
       if (memRes.ok) setMembers(await memRes.json());
       if (invRes.ok) setInvestors(await invRes.json());
       if (audRes.ok) setAuditLogs(await audRes.json());
       if (ledRes.ok) setOtherLedger(await ledRes.json());
+      if (cmsRes.ok) setCmsContent(await cmsRes.json());
 
       if (isSuperadmin) {
         const [uRes, itRes] = await Promise.all([
@@ -280,18 +301,26 @@ export function AdminConsole({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: authStatus?.superadminEmail || 'burhanuddinrony@gmail.com',
+          email: claimEmail.trim(),
           password: claimPassword,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setAuthError(data.error || 'সেটআপ ব্যর্থ হয়েছে।');
+      const rawText = await res.text();
+      let data: { error?: string; token?: string; user?: AuthUser } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        // Non-JSON response
+      }
+      if (!res.ok || !data.token || !data.user) {
+        setAuthError(
+          data.error || `সার্ভার ত্রুটি (HTTP ${res.status}): এপিআই সংযোগ বা ডাটাবেজ কনফিগারেশন পরীক্ষা করুন।`
+        );
       } else {
         onAuthSuccess(data.token, data.user);
       }
     } catch {
-      setAuthError('সার্ভার সংযোগে ত্রুটি।');
+      setAuthError('সার্ভার সংযোগে ত্রুটি। অনুগ্রহ করে ইন্টারনেট বা সার্ভার স্ট্যাটাস পরীক্ষা করুন।');
     } finally {
       setAuthLoading(false);
     }
@@ -307,9 +336,17 @@ export function AdminConsole({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier: loginId, password: loginPassword }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setAuthError(data.error || 'সাইন-ইন ব্যর্থ হয়েছে।');
+      const rawText = await res.text();
+      let data: { error?: string; token?: string; user?: AuthUser } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        // Non-JSON response
+      }
+      if (!res.ok || !data.token || !data.user) {
+        setAuthError(
+          data.error || `সার্ভার ত্রুটি (HTTP ${res.status}): এপিআই সংযোগ বা ডাটাবেজ কনফিগারেশন পরীক্ষা করুন।`
+        );
       } else {
         onAuthSuccess(data.token, data.user);
         if (data.user.role === 'investor') {
@@ -317,7 +354,7 @@ export function AdminConsole({
         }
       }
     } catch {
-      setAuthError('সার্ভার সংযোগে ত্রুটি।');
+      setAuthError('সার্ভার সংযোগে ত্রুটি। অনুগ্রহ করে ইন্টারনেট বা সার্ভার স্ট্যাটাস পরীক্ষা করুন।');
     } finally {
       setAuthLoading(false);
     }
@@ -325,6 +362,7 @@ export function AdminConsole({
 
   // Unauthenticated / Non-Staff Gate on /admin
   if (!authUser || !isStaffAccess) {
+    const showInitialSetup = Boolean(authStatus?.needsInitialAdminSetup && !showStandardLogin);
     return (
       <div className="min-h-screen bg-slate-100 flex flex-col items-center justify-center p-4">
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-7 shadow-xs space-y-6">
@@ -344,21 +382,21 @@ export function AdminConsole({
             </button>
           </div>
 
-          {authStatus?.needsSuperadminClaim ? (
+          {showInitialSetup ? (
             <form onSubmit={handleClaimSuperadmin} className="space-y-4">
               <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 space-y-1">
-                <div className="font-bold">প্রথমবার সুপার এডমিন সেটআপ</div>
-                <div>
-                  সুপার এডমিন ইমেইল <strong className="font-mono">{authStatus.superadminEmail}</strong> এর জন্য একটি পাসওয়ার্ড নির্ধারণ করুন।
-                </div>
+                <div className="font-bold">প্রাথমিক এডমিন অ্যাকাউন্ট সেটআপ</div>
+                <div>প্রথমবার প্রবেশের জন্য অনুমোদিত এডমিন ইমেইল ও একটি নতুন পাসওয়ার্ড নির্ধারণ করুন।</div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">সুপার এডমিন ইমেইল</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">অনুমোদিত এডমিন ইমেইল</label>
                 <input
                   type="email"
-                  readOnly
-                  value={authStatus.superadminEmail}
-                  className="w-full px-3 py-2.5 text-sm font-mono bg-slate-100 border border-slate-200 rounded-lg text-slate-700"
+                  required
+                  value={claimEmail}
+                  onChange={(e) => setClaimEmail(e.target.value)}
+                  placeholder="আপনার অনুমোদিত ইমেইল লিখুন"
+                  className="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg text-slate-800"
                 />
               </div>
               <div>
@@ -381,13 +419,25 @@ export function AdminConsole({
               >
                 {authLoading ? 'সংরক্ষণ হচ্ছে...' : 'পাসওয়ার্ড সেট ও প্রবেশ করুন'}
               </button>
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthError('');
+                    setShowStandardLogin(true);
+                  }}
+                  className="text-xs text-[#0B5D38] hover:underline font-medium"
+                >
+                  ইতিমধ্যে অ্যাকাউন্ট আছে? সাধারণ সাইন-ইনে যান
+                </button>
+              </div>
             </form>
           ) : (
             <form onSubmit={handleAdminLogin} className="space-y-4">
               <div>
                 <h1 className="text-lg font-bold text-slate-900">এডমিন ও স্টাফ প্যানেল (/admin)</h1>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  সুপার এডমিন, এডমিন, স্টাফ বা বিনিয়োগকারী হিসেবে সাইন-ইন করুন
+                  এডমিন, স্টাফ বা বিনিয়োগকারী হিসেবে সাইন-ইন করুন
                 </p>
               </div>
               <div>
@@ -397,7 +447,7 @@ export function AdminConsole({
                   required
                   value={loginId}
                   onChange={(e) => setLoginId(e.target.value)}
-                  placeholder="burhanuddinrony@gmail.com বা ইউজারনেম"
+                  placeholder="আপনার ইমেইল, ইউজারনেম বা মোবাইল"
                   className="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg"
                 />
               </div>
@@ -420,6 +470,20 @@ export function AdminConsole({
               >
                 {authLoading ? 'যাচাই হচ্ছে...' : 'লগইন করুন'}
               </button>
+              {authStatus?.needsInitialAdminSetup && (
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthError('');
+                      setShowStandardLogin(false);
+                    }}
+                    className="text-xs text-slate-500 hover:text-slate-800 hover:underline"
+                  >
+                    প্রথমবার এডমিন পাসওয়ার্ড সেটআপ করুন
+                  </button>
+                </div>
+              )}
             </form>
           )}
         </div>
@@ -730,6 +794,45 @@ export function AdminConsole({
     }
   };
 
+  const handleSaveCms = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setCmsSaving(true);
+    setCmsSaveMsg('');
+    try {
+      const res = await fetch('/api/admin/site-content', {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify(cmsContent),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setCmsSaveMsg(data.error || 'সাইট কন্টেন্ট সংরক্ষণ করা যায়নি।');
+      } else {
+        if (data.content) setCmsContent(data.content);
+        setCmsSaveMsg('হোমপেইজের সকল তথ্য ও ছবি সফলভাবে সংরক্ষিত হয়েছে।');
+        refreshAll();
+      }
+    } catch {
+      setCmsSaveMsg('সার্ভার সংযোগে ত্রুটি হয়েছে।');
+    } finally {
+      setCmsSaving(false);
+    }
+  };
+
+  const readImageFileToDataUrl = (file: File, onLoaded: (dataUrl: string) => void) => {
+    if (file.size > 2 * 1024 * 1024) {
+      setCmsSaveMsg('ছবির সাইজ ২ মেগাবাইটের কম হতে হবে।');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onLoaded(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const filteredMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
     return members.filter((m) => {
@@ -755,7 +858,13 @@ export function AdminConsole({
 
   const pendingPayments = (overview?.pendingRequests || []).filter((p) => p.status === 'pending');
 
-  const navItems: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboard; superOnly?: boolean }> = [
+  const navItems: Array<{
+    id: AdminTab;
+    label: string;
+    icon: typeof LayoutDashboard;
+    superOnly?: boolean;
+    adminOnly?: boolean;
+  }> = [
     { id: 'overview', label: 'ড্যাশবোর্ড', icon: LayoutDashboard },
     { id: 'members', label: 'গ্রাহক ও কিস্তি', icon: Users },
     { id: 'payments', label: `অনলাইন পেমেন্ট (${toBanglaDigits(pendingPayments.length)})`, icon: CreditCard },
@@ -764,6 +873,7 @@ export function AdminConsole({
     { id: 'import', label: 'বিজয় / PDF ইম্পোর্ট', icon: FileSpreadsheet },
     { id: 'reports', label: 'রিপোর্ট ও প্রিন্ট', icon: FileText },
     { id: 'audit', label: 'কার্যবিবরণী লগ', icon: Activity },
+    { id: 'cms', label: 'সাইট কন্টেন্ট (CMS)', icon: Globe, adminOnly: true },
     { id: 'roles', label: 'রোল ও এক্সেস', icon: ShieldCheck, superOnly: true },
     { id: 'sql', label: 'এসকিওএল ও আইটি', icon: Terminal, superOnly: true },
   ];
@@ -799,7 +909,9 @@ export function AdminConsole({
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {navItems
-            .filter((item) => !item.superOnly || isSuperadmin)
+            .filter(
+              (item) => (!item.superOnly || isSuperadmin) && (!item.adminOnly || isAdminAccess)
+            )
             .map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -2030,6 +2142,850 @@ export function AdminConsole({
             </div>
           )}
 
+          {/* TAB 7B: SITE CONTENT CMS (ADMIN & SUPERADMIN) */}
+          {activeTab === 'cms' && isAdminAccess && (
+            <form onSubmit={handleSaveCms} className="space-y-6">
+              <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    ওয়েবসাইট কন্টেন্ট ও ছবি ব্যবস্থাপনা (CMS)
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    মূল হোমপেইজের শিরোনাম, হিরো স্লাইডারের ছবি, আমাদের সম্পর্কে, কর্মসূচি, কর্মক্ষেত্র এবং যোগাযোগের তথ্য এখান থেকে পরিবর্তন করুন।
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCmsContent(CLIENT_DEFAULT_SITE_CONTENT);
+                      setCmsSaveMsg('ডিফল্ট কন্টেন্ট লোড হয়েছে। স্থায়ী করতে "সংরক্ষণ করুন" চাপুন।');
+                    }}
+                    className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap"
+                  >
+                    ডিফল্ট রিসেট
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={cmsSaving}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {cmsSaving ? 'সংরক্ষণ হচ্ছে...' : 'পরিবর্তন সংরক্ষণ করুন'}
+                  </button>
+                </div>
+              </div>
+
+              {cmsSaveMsg && (
+                <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-900 flex items-center justify-between">
+                  <span>{cmsSaveMsg}</span>
+                  <button type="button" onClick={() => setCmsSaveMsg('')} className="text-emerald-700 hover:text-emerald-900">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* 1. Identity & Breadcrumb */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <h3 className="text-sm font-bold text-slate-900">১. প্রতিষ্ঠান পরিচিতি ও স্লোগান</h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">প্রতিষ্ঠানের নাম</label>
+                    <input
+                      type="text"
+                      value={cmsContent.siteTitle}
+                      onChange={(e) => setCmsContent({ ...cmsContent, siteTitle: e.target.value })}
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">মূল স্লোগান (Motto)</label>
+                    <input
+                      type="text"
+                      value={cmsContent.motto}
+                      onChange={(e) => setCmsContent({ ...cmsContent, motto: e.target.value })}
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">টপ ব্রেডক্রাম্ব স্ট্রিপ</label>
+                    <input
+                      type="text"
+                      value={cmsContent.heroBreadcrumb}
+                      onChange={(e) => setCmsContent({ ...cmsContent, heroBreadcrumb: e.target.value })}
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. Hero Live Carousel Slides */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">২. হিরো লাইভ স্লাইডার (ছবি ও শিরোনাম)</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">প্রচ্ছদে এই স্লাইডগুলো স্বয়ংক্রিয়ভাবে ঘুরতে থাকবে।</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCmsContent({
+                        ...cmsContent,
+                        heroSlides: [
+                          ...cmsContent.heroSlides,
+                          {
+                            id: `slide-${Date.now()}`,
+                            title: 'নতুন কর্মসূচি শিরোনাম',
+                            location: 'গ্রামীণ উন্নয়ন প্রকল্প',
+                            subtitle: 'প্রত্যন্ত অঞ্চলের মানুষের জন্য সহজ শর্তে আর্থিক সহায়তা।',
+                            imageUrl: '/src/assets/images/hero_river_sunrise_1795848878983.jpg',
+                          },
+                        ],
+                      })
+                    }
+                    className="px-3 py-1.5 text-xs font-semibold text-[#0B5D38] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    স্লাইড যোগ করুন
+                  </button>
+                </div>
+
+                <div className="space-y-4">
+                  {cmsContent.heroSlides.map((slide, idx) => (
+                    <div key={slide.id} className="p-4 border border-slate-200 rounded-lg bg-slate-50/70 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-700">স্লাইড #{toBanglaDigits(idx + 1)}</span>
+                        {cmsContent.heroSlides.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCmsContent({
+                                ...cmsContent,
+                                heroSlides: cmsContent.heroSlides.filter((_, i) => i !== idx),
+                              })
+                            }
+                            className="text-xs text-red-600 hover:text-red-800 inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            মুছুন
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 lg:grid-cols-[200px_1fr] gap-4">
+                        <div className="space-y-2">
+                          <div className="aspect-video rounded-lg overflow-hidden border border-slate-300 bg-slate-200">
+                            <img
+                              src={slide.imageUrl}
+                              alt={slide.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <label className="w-full py-1.5 px-2.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md inline-flex items-center justify-center gap-1.5 cursor-pointer">
+                            <ImageIcon className="w-3.5 h-3.5" />
+                            ছবি আপলোড
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                readImageFileToDataUrl(file, (dataUrl) => {
+                                  const next = [...cmsContent.heroSlides];
+                                  next[idx] = { ...slide, imageUrl: dataUrl };
+                                  setCmsContent({ ...cmsContent, heroSlides: next });
+                                });
+                              }}
+                            />
+                          </label>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">শিরোনাম</label>
+                            <input
+                              type="text"
+                              value={slide.title}
+                              onChange={(e) => {
+                                const next = [...cmsContent.heroSlides];
+                                next[idx] = { ...slide, title: e.target.value };
+                                setCmsContent({ ...cmsContent, heroSlides: next });
+                              }}
+                              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">এলাকা / কিকার ট্যাগ</label>
+                            <input
+                              type="text"
+                              value={slide.location}
+                              onChange={(e) => {
+                                const next = [...cmsContent.heroSlides];
+                                next[idx] = { ...slide, location: e.target.value };
+                                setCmsContent({ ...cmsContent, heroSlides: next });
+                              }}
+                              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                            />
+                          </div>
+                          <div className="md:col-span-2">
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">উপ-শিরোনাম / বিবরণ</label>
+                            <textarea
+                              rows={2}
+                              value={slide.subtitle}
+                              onChange={(e) => {
+                                const next = [...cmsContent.heroSlides];
+                                next[idx] = { ...slide, subtitle: e.target.value };
+                                setCmsContent({ ...cmsContent, heroSlides: next });
+                              }}
+                              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                            />
+                          </div>
+                          <div className="md:col-span-2">
+                            <label className="block text-[11px] font-medium text-slate-600 mb-1">ছবির URL / পাথ</label>
+                            <input
+                              type="text"
+                              value={slide.imageUrl}
+                              onChange={(e) => {
+                                const next = [...cmsContent.heroSlides];
+                                next[idx] = { ...slide, imageUrl: e.target.value };
+                                setCmsContent({ ...cmsContent, heroSlides: next });
+                              }}
+                              className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3. About Us Section */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <h3 className="text-sm font-bold text-slate-900">৩. আমাদের সম্পর্কে ও লক্ষ্য (About Us)</h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">সেকশন ট্যাগ</label>
+                    <input
+                      type="text"
+                      value={cmsContent.about.kicker}
+                      onChange={(e) =>
+                        setCmsContent({ ...cmsContent, about: { ...cmsContent.about, kicker: e.target.value } })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">প্রতিষ্ঠাকাল</label>
+                    <input
+                      type="text"
+                      value={cmsContent.about.established}
+                      onChange={(e) =>
+                        setCmsContent({ ...cmsContent, about: { ...cmsContent.about, established: e.target.value } })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">ছবির URL / আপলোড</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={cmsContent.about.imageUrl}
+                        onChange={(e) =>
+                          setCmsContent({ ...cmsContent, about: { ...cmsContent.about, imageUrl: e.target.value } })
+                        }
+                        className="flex-1 min-w-0 px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                      />
+                      <label className="px-2.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer shrink-0 inline-flex items-center">
+                        <Upload className="w-3.5 h-3.5" />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            readImageFileToDataUrl(file, (dataUrl) =>
+                              setCmsContent({
+                                ...cmsContent,
+                                about: { ...cmsContent.about, imageUrl: dataUrl },
+                              })
+                            );
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">মূল শিরোনাম</label>
+                    <input
+                      type="text"
+                      value={cmsContent.about.title}
+                      onChange={(e) =>
+                        setCmsContent({ ...cmsContent, about: { ...cmsContent.about, title: e.target.value } })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">বিস্তারিত পরিচিতি</label>
+                    <textarea
+                      rows={3}
+                      value={cmsContent.about.description}
+                      onChange={(e) =>
+                        setCmsContent({ ...cmsContent, about: { ...cmsContent.about, description: e.target.value } })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">ভবিষ্যৎ লক্ষ্য (Vision)</label>
+                    <textarea
+                      rows={2}
+                      value={cmsContent.about.vision}
+                      onChange={(e) =>
+                        setCmsContent({ ...cmsContent, about: { ...cmsContent.about, vision: e.target.value } })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-700">মূল ভিত্তি / স্তম্ভসমূহ</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCmsContent({
+                          ...cmsContent,
+                          about: {
+                            ...cmsContent.about,
+                            pillars: [
+                              ...cmsContent.about.pillars,
+                              { title: 'নতুন অঙ্গীকার', description: 'অঙ্গীকারের সংক্ষিপ্ত বিবরণ লিখুন।' },
+                            ],
+                          },
+                        })
+                      }
+                      className="text-xs font-semibold text-[#0B5D38] hover:underline inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      স্তম্ভ যোগ করুন
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {cmsContent.about.pillars.map((pillar, idx) => (
+                      <div key={idx} className="p-3 border border-slate-200 rounded-lg bg-slate-50 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-slate-500">স্তম্ভ #{toBanglaDigits(idx + 1)}</span>
+                          {cmsContent.about.pillars.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCmsContent({
+                                  ...cmsContent,
+                                  about: {
+                                    ...cmsContent.about,
+                                    pillars: cmsContent.about.pillars.filter((_, i) => i !== idx),
+                                  },
+                                })
+                              }
+                              className="text-[11px] text-red-600 hover:underline"
+                            >
+                              মুছুন
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={pillar.title}
+                          onChange={(e) => {
+                            const next = [...cmsContent.about.pillars];
+                            next[idx] = { ...pillar, title: e.target.value };
+                            setCmsContent({ ...cmsContent, about: { ...cmsContent.about, pillars: next } });
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-md"
+                        />
+                        <textarea
+                          rows={2}
+                          value={pillar.description}
+                          onChange={(e) => {
+                            const next = [...cmsContent.about.pillars];
+                            next[idx] = { ...pillar, description: e.target.value };
+                            setCmsContent({ ...cmsContent, about: { ...cmsContent.about, pillars: next } });
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. What We Do Programs */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-slate-900">৪. আমরা যা করি (কর্মসূচি সমূহ)</h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCmsContent({
+                        ...cmsContent,
+                        whatWeDo: {
+                          ...cmsContent.whatWeDo,
+                          programs: [
+                            ...cmsContent.whatWeDo.programs,
+                            {
+                              code: `0${cmsContent.whatWeDo.programs.length + 1}`,
+                              title: 'নতুন কর্মসূচি',
+                              highlight: 'বিশেষ সুবিধা',
+                              summary: 'কর্মসূচির সংক্ষিপ্ত বিবরণ লিখুন।',
+                              imageUrl: '/src/assets/images/hero_village_market_farmer_1795848880157.jpg',
+                            },
+                          ],
+                        },
+                      })
+                    }
+                    className="px-3 py-1.5 text-xs font-semibold text-[#0B5D38] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    কর্মসূচি যোগ করুন
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">কিকার</label>
+                    <input
+                      type="text"
+                      value={cmsContent.whatWeDo.kicker}
+                      onChange={(e) =>
+                        setCmsContent({
+                          ...cmsContent,
+                          whatWeDo: { ...cmsContent.whatWeDo, kicker: e.target.value },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">সেকশন শিরোনাম</label>
+                    <input
+                      type="text"
+                      value={cmsContent.whatWeDo.title}
+                      onChange={(e) =>
+                        setCmsContent({
+                          ...cmsContent,
+                          whatWeDo: { ...cmsContent.whatWeDo, title: e.target.value },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">উপ-শিরোনাম</label>
+                    <input
+                      type="text"
+                      value={cmsContent.whatWeDo.subtitle}
+                      onChange={(e) =>
+                        setCmsContent({
+                          ...cmsContent,
+                          whatWeDo: { ...cmsContent.whatWeDo, subtitle: e.target.value },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {cmsContent.whatWeDo.programs.map((prog, idx) => (
+                    <div key={idx} className="p-4 border border-slate-200 rounded-lg bg-slate-50 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-700">কর্মসূচি #{prog.code}</span>
+                        {cmsContent.whatWeDo.programs.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCmsContent({
+                                ...cmsContent,
+                                whatWeDo: {
+                                  ...cmsContent.whatWeDo,
+                                  programs: cmsContent.whatWeDo.programs.filter((_, i) => i !== idx),
+                                },
+                              })
+                            }
+                            className="text-xs text-red-600 hover:underline inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            মুছুন
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">কোড</label>
+                          <input
+                            type="text"
+                            value={prog.code}
+                            onChange={(e) => {
+                              const next = [...cmsContent.whatWeDo.programs];
+                              next[idx] = { ...prog, code: e.target.value };
+                              setCmsContent({ ...cmsContent, whatWeDo: { ...cmsContent.whatWeDo, programs: next } });
+                            }}
+                            className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-600 mb-1">কর্মসূচির নাম</label>
+                          <input
+                            type="text"
+                            value={prog.title}
+                            onChange={(e) => {
+                              const next = [...cmsContent.whatWeDo.programs];
+                              next[idx] = { ...prog, title: e.target.value };
+                              setCmsContent({ ...cmsContent, whatWeDo: { ...cmsContent.whatWeDo, programs: next } });
+                            }}
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">হাইলাইট / মূল সুবিধা</label>
+                        <input
+                          type="text"
+                          value={prog.highlight}
+                          onChange={(e) => {
+                            const next = [...cmsContent.whatWeDo.programs];
+                            next[idx] = { ...prog, highlight: e.target.value };
+                            setCmsContent({ ...cmsContent, whatWeDo: { ...cmsContent.whatWeDo, programs: next } });
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">বিবরণ</label>
+                        <textarea
+                          rows={2}
+                          value={prog.summary}
+                          onChange={(e) => {
+                            const next = [...cmsContent.whatWeDo.programs];
+                            next[idx] = { ...prog, summary: e.target.value };
+                            setCmsContent({ ...cmsContent, whatWeDo: { ...cmsContent.whatWeDo, programs: next } });
+                          }}
+                          className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-600 mb-1">ছবির URL / আপলোড</label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={prog.imageUrl}
+                            onChange={(e) => {
+                              const next = [...cmsContent.whatWeDo.programs];
+                              next[idx] = { ...prog, imageUrl: e.target.value };
+                              setCmsContent({ ...cmsContent, whatWeDo: { ...cmsContent.whatWeDo, programs: next } });
+                            }}
+                            className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md"
+                          />
+                          <label className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 hover:bg-slate-100 rounded-md cursor-pointer inline-flex items-center">
+                            <Upload className="w-3.5 h-3.5" />
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                readImageFileToDataUrl(file, (dataUrl) => {
+                                  const next = [...cmsContent.whatWeDo.programs];
+                                  next[idx] = { ...prog, imageUrl: dataUrl };
+                                  setCmsContent({ ...cmsContent, whatWeDo: { ...cmsContent.whatWeDo, programs: next } });
+                                });
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 5. Where We Work */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <h3 className="text-sm font-bold text-slate-900">৫. আমাদের কর্মক্ষেত্র (Where We Work)</h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">কিকার</label>
+                    <input
+                      type="text"
+                      value={cmsContent.whereWeWork.kicker}
+                      onChange={(e) =>
+                        setCmsContent({
+                          ...cmsContent,
+                          whereWeWork: { ...cmsContent.whereWeWork, kicker: e.target.value },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">শিরোনাম</label>
+                    <input
+                      type="text"
+                      value={cmsContent.whereWeWork.title}
+                      onChange={(e) =>
+                        setCmsContent({
+                          ...cmsContent,
+                          whereWeWork: { ...cmsContent.whereWeWork, title: e.target.value },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">বিবরণ</label>
+                    <textarea
+                      rows={2}
+                      value={cmsContent.whereWeWork.description}
+                      onChange={(e) =>
+                        setCmsContent({
+                          ...cmsContent,
+                          whereWeWork: { ...cmsContent.whereWeWork, description: e.target.value },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">কর্মক্ষেত্র ছবির URL / আপলোড</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={cmsContent.whereWeWork.imageUrl}
+                        onChange={(e) =>
+                          setCmsContent({
+                            ...cmsContent,
+                            whereWeWork: { ...cmsContent.whereWeWork, imageUrl: e.target.value },
+                          })
+                        }
+                        className="flex-1 min-w-0 px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                      />
+                      <label className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer shrink-0 inline-flex items-center">
+                        <Upload className="w-3.5 h-3.5" />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            readImageFileToDataUrl(file, (dataUrl) =>
+                              setCmsContent({
+                                ...cmsContent,
+                                whereWeWork: { ...cmsContent.whereWeWork, imageUrl: dataUrl },
+                              })
+                            );
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-700">অঞ্চল / শাখা তালিকা</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCmsContent({
+                          ...cmsContent,
+                          whereWeWork: {
+                            ...cmsContent.whereWeWork,
+                            regions: [...cmsContent.whereWeWork.regions, 'নতুন কার্যক্রম এলাকা'],
+                          },
+                        })
+                      }
+                      className="text-xs font-semibold text-[#0B5D38] hover:underline inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      অঞ্চল যোগ করুন
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {cmsContent.whereWeWork.regions.map((reg, idx) => (
+                      <div key={idx} className="flex gap-2">
+                        <input
+                          type="text"
+                          value={reg}
+                          onChange={(e) => {
+                            const next = [...cmsContent.whereWeWork.regions];
+                            next[idx] = e.target.value;
+                            setCmsContent({
+                              ...cmsContent,
+                              whereWeWork: { ...cmsContent.whereWeWork, regions: next },
+                            });
+                          }}
+                          className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg"
+                        />
+                        {cmsContent.whereWeWork.regions.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCmsContent({
+                                ...cmsContent,
+                                whereWeWork: {
+                                  ...cmsContent.whereWeWork,
+                                  regions: cmsContent.whereWeWork.regions.filter((_, i) => i !== idx),
+                                },
+                              })
+                            }
+                            className="px-2.5 text-red-600 hover:bg-red-50 rounded-lg"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* 6. Contact & Payment Merchant Details */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                <h3 className="text-sm font-bold text-slate-900">৬. যোগাযোগ ও ডিজিটাল পেমেন্ট নম্বর</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">যোগাযোগ শিরোনাম</label>
+                    <input
+                      type="text"
+                      value={cmsContent.contact.title}
+                      onChange={(e) =>
+                        setCmsContent({ ...cmsContent, contact: { ...cmsContent.contact, title: e.target.value } })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">অফিস সময়সূচি</label>
+                    <input
+                      type="text"
+                      value={cmsContent.contact.hours}
+                      onChange={(e) =>
+                        setCmsContent({ ...cmsContent, contact: { ...cmsContent.contact, hours: e.target.value } })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">সংক্ষিপ্ত বার্তা</label>
+                    <input
+                      type="text"
+                      value={cmsContent.contact.description}
+                      onChange={(e) =>
+                        setCmsContent({
+                          ...cmsContent,
+                          contact: { ...cmsContent.contact, description: e.target.value },
+                        })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">কার্যালয়ের ঠিকানা</label>
+                    <input
+                      type="text"
+                      value={cmsContent.contact.address}
+                      onChange={(e) =>
+                        setCmsContent({ ...cmsContent, contact: { ...cmsContent.contact, address: e.target.value } })
+                      }
+                      className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">ফোন নম্বর</label>
+                    <input
+                      type="text"
+                      value={cmsContent.contact.phone}
+                      onChange={(e) =>
+                        setCmsContent({ ...cmsContent, contact: { ...cmsContent.contact, phone: e.target.value } })
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">হোয়াটসঅ্যাপ নম্বর</label>
+                    <input
+                      type="text"
+                      value={cmsContent.contact.whatsapp}
+                      onChange={(e) =>
+                        setCmsContent({ ...cmsContent, contact: { ...cmsContent.contact, whatsapp: e.target.value } })
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">অফিস ইমেইল</label>
+                    <input
+                      type="email"
+                      value={cmsContent.contact.email}
+                      onChange={(e) =>
+                        setCmsContent({ ...cmsContent, contact: { ...cmsContent.contact, email: e.target.value } })
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">বিকাশ মার্চেন্ট</label>
+                      <input
+                        type="text"
+                        value={cmsContent.contact.bkashMerchant}
+                        onChange={(e) =>
+                          setCmsContent({
+                            ...cmsContent,
+                            contact: { ...cmsContent.contact, bkashMerchant: e.target.value },
+                          })
+                        }
+                        className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">নগদ মার্চেন্ট</label>
+                      <input
+                        type="text"
+                        value={cmsContent.contact.nagadMerchant}
+                        onChange={(e) =>
+                          setCmsContent({
+                            ...cmsContent,
+                            contact: { ...cmsContent.contact, nagadMerchant: e.target.value },
+                          })
+                        }
+                        className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={cmsSaving}
+                  className="px-6 py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg inline-flex items-center gap-2 disabled:opacity-60"
+                >
+                  <Save className="w-4 h-4" />
+                  {cmsSaving ? 'সংরক্ষণ হচ্ছে...' : 'সকল পরিবর্তন প্রকাশ করুন'}
+                </button>
+              </div>
+            </form>
+          )}
+
           {/* TAB 8: SUPERADMIN ROLE & ACCESS CONTROL */}
           {activeTab === 'roles' && isSuperadmin && (
             <div className="space-y-6">
@@ -2180,7 +3136,16 @@ export function AdminConsole({
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2">
                   <div className="text-xs font-semibold text-slate-500">ডাটাবেজ ও সার্ভার</div>
-                  <div className="text-xs font-mono text-slate-800">SQLite WAL: {itInfo?.dbPath || 'data/surjodoy.db'}</div>
+                  <div className="text-xs font-mono text-slate-800">
+                    {itInfo?.dbEngine === 'postgres'
+                      ? 'Supabase PostgreSQL (সংযুক্ত)'
+                      : `SQLite WAL (${itInfo?.dbPath || 'data/surjodoy.db'})`}
+                  </div>
+                  {itInfo?.dbEngine !== 'postgres' && (
+                    <div className="text-[11px] text-amber-700">
+                      স্থায়ী Supabase টেবিলের জন্য Vercel Env-এ POSTGRES_URL / DATABASE_URL যোগ করুন।
+                    </div>
+                  )}
                   <div className="text-xs font-mono text-slate-600">Node: {itInfo?.nodeVersion}</div>
                 </div>
 

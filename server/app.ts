@@ -1044,10 +1044,34 @@ export function createApiApp(): express.Express {
          LIMIT 8`
       );
 
+      const rawInstSum = await dbGet<{ total: string | number }>(
+        'SELECT COALESCE(SUM(amount), 0) as total FROM installments'
+      );
+      const installmentCollectedTotal = Number(rawInstSum?.total || 0);
+
+      const mismatchRows = await dbAll<{
+        loan_id: number;
+        loan_code: string;
+        member_id: number;
+        member_no: string;
+        member_name: string;
+        paid_amount: string | number;
+        inst_sum: string | number;
+      }>(
+        `SELECT l.id as loan_id, l.loan_code, l.member_id, m.member_no, m.name as member_name,
+                l.paid_amount, COALESCE(SUM(i.amount), 0) as inst_sum
+         FROM loans l
+         JOIN members m ON m.id = l.member_id
+         LEFT JOIN installments i ON i.loan_id = l.id
+         GROUP BY l.id, l.loan_code, l.member_id, m.member_no, m.name, l.paid_amount
+         HAVING ABS(l.paid_amount - COALESCE(SUM(i.amount), 0)) > 0`
+      );
+
       res.json({
         summary: {
           ...summary,
           ...forecast,
+          installmentCollectedTotal,
           todayCollected: Number(rawPeriod?.todayCollected || 0),
           last7DaysCollected: Number(rawPeriod?.last7DaysCollected || 0),
           thisMonthCollected: Number(rawPeriod?.thisMonthCollected || 0),
@@ -1055,6 +1079,16 @@ export function createApiApp(): express.Express {
           last7DaysDisbursed: Number(rawPeriod?.last7DaysDisbursed || 0),
           thisMonthDisbursed: Number(rawPeriod?.thisMonthDisbursed || 0),
         },
+        reconciliationIssues: mismatchRows.map((r) => ({
+          loanId: Number(r.loan_id),
+          loanCode: r.loan_code,
+          memberId: Number(r.member_id),
+          memberNo: r.member_no,
+          memberName: r.member_name,
+          loanPaidAmount: Number(r.paid_amount || 0),
+          installmentsSum: Number(r.inst_sum || 0),
+          diff: Number(r.paid_amount || 0) - Number(r.inst_sum || 0),
+        })),
         collectorStats: collectorRows.map((c) => ({
           collector: c.collected_by,
           installmentCount: Number(c.installment_count || 0),
@@ -1144,7 +1178,7 @@ export function createApiApp(): express.Express {
       const members = await dbAll<Record<string, unknown>>('SELECT * FROM members ORDER BY id ASC');
       const loans = await dbAll<Record<string, unknown>>('SELECT * FROM loans ORDER BY id DESC');
       const installments = await dbAll<Record<string, unknown>>(
-        'SELECT * FROM installments ORDER BY paid_at DESC, id DESC LIMIT 2000'
+        'SELECT * FROM installments ORDER BY paid_at DESC, id DESC LIMIT 10000'
       );
 
       const loansByMember = new Map<number, Array<Record<string, unknown>>>();
@@ -1370,6 +1404,113 @@ export function createApiApp(): express.Express {
     })
   );
 
+  // Admin: Update Member Profile Details
+  app.patch(
+    '/api/admin/members/:id',
+    requireAuth(['superadmin', 'admin', 'staff']),
+    wrap(async (req: AuthedRequest, res) => {
+      const memberId = Number(req.params.id);
+      const { name, fatherOrHusband, phone, nid, address, occupation } = req.body as {
+        name?: string;
+        fatherOrHusband?: string;
+        phone?: string;
+        nid?: string;
+        address?: string;
+        occupation?: string;
+      };
+
+      const existing = await dbGet<{ id: number; member_no: string; name: string }>(
+        'SELECT id, member_no, name FROM members WHERE id = ?',
+        [memberId]
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'গ্রাহক পাওয়া যায়নি।' });
+        return;
+      }
+      if (!name?.trim() || !phone?.trim()) {
+        res.status(400).json({ error: 'গ্রাহকের নাম ও মোবাইল নম্বর আবশ্যক।' });
+        return;
+      }
+
+      await dbRun(
+        `UPDATE members
+         SET name = ?, father_or_husband = ?, phone = ?, nid = ?, address = ?, occupation = ?
+         WHERE id = ?`,
+        [
+          name.trim(),
+          fatherOrHusband?.trim() || '',
+          phone.trim(),
+          nid?.trim() || '',
+          address?.trim() || '',
+          occupation?.trim() || '',
+          memberId,
+        ]
+      );
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'UPDATE_MEMBER_PROFILE',
+        entityType: 'member',
+        entityId: existing.member_no,
+        details: `${existing.name} (${existing.member_no}) এর প্রোফাইল তথ্য হালনাগাদ করা হয়েছে।`,
+      });
+
+      res.json({ ok: true });
+    })
+  );
+
+  // Admin: Reconcile/Sync Loan Paid Amount with Actual Installment Records
+  app.post(
+    '/api/admin/loans/:id/sync-paid',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const loanId = Number(req.params.id);
+      const loan = await dbGet<{
+        id: number;
+        member_id: number;
+        loan_code: string;
+        total_payable: number;
+        total_installments: number;
+        paid_amount: number;
+      }>('SELECT id, member_id, loan_code, total_payable, total_installments, paid_amount FROM loans WHERE id = ?', [
+        loanId,
+      ]);
+      if (!loan) {
+        res.status(404).json({ error: 'ঋণ অ্যাকাউন্ট পাওয়া যায়নি।' });
+        return;
+      }
+
+      const instStats = await dbGet<{ cnt: string | number; total: string | number }>(
+        'SELECT COUNT(*) as cnt, COALESCE(SUM(amount), 0) as total FROM installments WHERE loan_id = ?',
+        [loanId]
+      );
+      const exactPaid = Number(instStats?.total || 0);
+      const exactCount = Math.min(Number(loan.total_installments), Number(instStats?.cnt || 0));
+      const isClosed = exactPaid >= Number(loan.total_payable);
+
+      await dbRun('UPDATE loans SET paid_amount = ?, paid_installments = ?, status = ? WHERE id = ?', [
+        exactPaid,
+        exactCount,
+        isClosed ? 'closed' : 'active',
+        loanId,
+      ]);
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'SYNC_LOAN_PAID',
+        entityType: 'loan',
+        entityId: loan.loan_code,
+        details: `${loan.loan_code} এর মোট আদায় কিস্তি যোগফলের সাথে সমন্বয় করা হয়েছে (৳${loan.paid_amount} → ৳${exactPaid})।`,
+      });
+
+      res.json({ ok: true, paidAmount: exactPaid, paidInstallments: exactCount });
+    })
+  );
+
   // Admin: Collect Installment (Kisti Adai)
   app.post(
     '/api/admin/installments',
@@ -1450,7 +1591,12 @@ export function createApiApp(): express.Express {
         loan.id,
       ]);
 
-      await dbRun('UPDATE members SET status = ? WHERE id = ?', [isClosed ? 'completed' : 'active', member.id]);
+      const openLoansRow = await dbGet<{ cnt: string | number }>(
+        "SELECT COUNT(*) as cnt FROM loans WHERE member_id = ? AND status != 'closed'",
+        [member.id]
+      );
+      const hasOpenLoan = Number(openLoansRow?.cnt || 0) > 0;
+      await dbRun('UPDATE members SET status = ? WHERE id = ?', [hasOpenLoan ? 'active' : 'completed', member.id]);
 
       const remaining = Math.max(0, Number(loan.total_payable) - newPaidAmount);
       await notifyWhatsAppIfConfigured(
@@ -1569,7 +1715,12 @@ export function createApiApp(): express.Express {
             isClosed ? 'closed' : 'active',
             loan.id,
           ]);
-          await dbRun('UPDATE members SET status = ? WHERE id = ?', [isClosed ? 'completed' : 'active', member.id]);
+          const openLoansRow = await dbGet<{ cnt: string | number }>(
+            "SELECT COUNT(*) as cnt FROM loans WHERE member_id = ? AND status != 'closed'",
+            [member.id]
+          );
+          const hasOpenLoan = Number(openLoansRow?.cnt || 0) > 0;
+          await dbRun('UPDATE members SET status = ? WHERE id = ?', [hasOpenLoan ? 'active' : 'completed', member.id]);
 
           await notifyWhatsAppIfConfigured(
             member.id,

@@ -1,0 +1,6 @@
+{
+  "name": "সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প",
+  "description": "নতুন দিনের স্বপ্ন, আপনার পাশে আমরা — আধুনিক ক্ষুদ্রঋণ, কিস্তি ব্যবস্থাপনা, বিনিয়োগকারী প্রোফাইল ও ফিন্যান্স ড্যাশবোর্ড।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

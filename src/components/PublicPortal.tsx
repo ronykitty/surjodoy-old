@@ -6,6 +6,7 @@ import {
   Clock,
   Copy,
   CreditCard,
+  KeyRound,
   LogIn,
   Mail,
   MapPin,
@@ -13,11 +14,13 @@ import {
   Printer,
   Search,
   Send,
+  UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
 import { formatBDT, formatBanglaDate, toBanglaDigits } from '../lib/bijoy';
 import { CLIENT_DEFAULT_SITE_CONTENT } from '../lib/defaultSiteContent';
+import { compressImageToDataUrl } from '../lib/imageUpload';
 import {
   AuthUser,
   InstallmentRecord,
@@ -27,6 +30,7 @@ import {
   SiteContent,
 } from '../types';
 import { AvatarImg } from './AvatarImg';
+import { PaidDueSeal } from './OfficialSeal';
 import { PrintModal, PrintableReceiptData } from './PrintModal';
 
 interface PublicSummary {
@@ -53,6 +57,7 @@ interface PublicPortalProps {
   onLogout: () => void;
   onNavigateAdmin: () => void;
   onNavigateInvestor: () => void;
+  onNavigateMember: () => void;
 }
 
 export function PublicPortal({
@@ -63,6 +68,7 @@ export function PublicPortal({
   onLogout,
   onNavigateAdmin,
   onNavigateInvestor,
+  onNavigateMember,
 }: PublicPortalProps) {
   const [siteContent, setSiteContent] = useState<SiteContent>(CLIENT_DEFAULT_SITE_CONTENT);
   const [summary, setSummary] = useState<PublicSummary | null>(null);
@@ -89,11 +95,14 @@ export function PublicPortal({
   const [paySuccessMsg, setPaySuccessMsg] = useState('');
   const [payError, setPayError] = useState('');
 
-  // Member Auth Modal (Customer Login / Self-Registration ONLY)
+  // Member Auth Modal (Customer Login / Activate Existing / Self-Registration ONLY)
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
+  const [authTab, setAuthTab] = useState<'login' | 'activate' | 'register'>('login');
   const [loginId, setLoginId] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [actLookup, setActLookup] = useState('');
+  const [actPhone, setActPhone] = useState('');
+  const [actPassword, setActPassword] = useState('');
   const [regName, setRegName] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regEmail, setRegEmail] = useState('');
@@ -278,7 +287,38 @@ export function PublicPortal({
           onNavigateAdmin();
         } else if (data.user.role === 'investor') {
           onNavigateInvestor();
+        } else if (data.user.role === 'member') {
+          onNavigateMember();
         }
+      }
+    } catch {
+      setAuthError('সার্ভারের সাথে সংযোগ ব্যর্থ।');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleActivateMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthLoading(true);
+    setAuthError('');
+    try {
+      const res = await fetch('/api/auth/activate-member', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lookup: actLookup,
+          phone: actPhone,
+          password: actPassword,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAuthError(data.error || 'অ্যাকাউন্ট সক্রিয় করা যায়নি।');
+      } else {
+        onAuthSuccess(data.token, data.user);
+        setAuthModalOpen(false);
+        onNavigateMember();
       }
     } catch {
       setAuthError('সার্ভারের সাথে সংযোগ ব্যর্থ।');
@@ -310,6 +350,7 @@ export function PublicPortal({
       } else {
         onAuthSuccess(data.token, data.user);
         setAuthModalOpen(false);
+        onNavigateMember();
       }
     } catch {
       setAuthError('সার্ভারের সাথে সংযোগ ব্যর্থ।');
@@ -335,15 +376,14 @@ export function PublicPortal({
     }
   };
 
-  const handlePhotoUpload = (file: File | undefined) => {
+  const handlePhotoUpload = async (file: File | undefined) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setProfilePhotoInput(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      setProfilePhotoInput(compressed);
+    } catch {
+      // Ignore invalid image files
+    }
   };
 
   const handleContactSubmit = async (e: React.FormEvent) => {
@@ -433,6 +473,16 @@ export function PublicPortal({
                     বিনিয়োগ পোর্টাল
                   </button>
                 )}
+                {authUser.role === 'member' && (
+                  <button
+                    type="button"
+                    onClick={onNavigateMember}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    আমার প্রোফাইল (A–Z)
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onLogout}
@@ -517,19 +567,43 @@ export function PublicPortal({
                   কিস্তি ও হিসাব যাচাই করুন
                   <ArrowRight className="w-4 h-4" />
                 </a>
-                {!authUser && (
+                {!authUser ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab('activate');
+                        setAuthError('');
+                        setAuthModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-medium text-white bg-white/15 hover:bg-white/25 backdrop-blur-xs border border-white/30 rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <KeyRound className="w-4 h-4" />
+                      পুরোনো গ্রাহক অ্যাকাউন্ট সক্রিয়
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthTab('register');
+                        setAuthError('');
+                        setAuthModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-medium text-white bg-white/15 hover:bg-white/25 backdrop-blur-xs border border-white/30 rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <UserPlus className="w-4 h-4" />
+                      সদস্য নিবন্ধন
+                    </button>
+                  </>
+                ) : authUser.role === 'member' ? (
                   <button
                     type="button"
-                    onClick={() => {
-                      setAuthTab('register');
-                      setAuthModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-medium text-white bg-white/15 hover:bg-white/25 backdrop-blur-xs border border-white/30 rounded-lg transition-colors whitespace-nowrap"
+                    onClick={onNavigateMember}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] border border-emerald-400/30 rounded-lg transition-colors whitespace-nowrap"
                   >
-                    <UserPlus className="w-4 h-4" />
-                    সদস্য নিবন্ধন
+                    <UserCheck className="w-4 h-4" />
+                    আমার A–Z প্রোফাইল খুলুন
                   </button>
-                )}
+                ) : null}
               </div>
             </div>
 
@@ -664,6 +738,33 @@ export function PublicPortal({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {!authUser && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActLookup(activeLedger.member.member_no);
+                          setActPhone(activeLedger.member.phone || '');
+                          setActPassword('');
+                          setAuthError('');
+                          setAuthTab('activate');
+                          setAuthModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        A–Z প্রোফাইল সক্রিয় করুন
+                      </button>
+                    )}
+                    {authUser?.role === 'member' && (
+                      <button
+                        type="button"
+                        onClick={onNavigateMember}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        পূর্ণাঙ্গ A–Z পোর্টাল
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleCopyTrackLink(activeLedger.member.member_no)}
@@ -678,13 +779,14 @@ export function PublicPortal({
                         setPrintData({
                           member: activeLedger.member,
                           loan: activeLedger.loans[0],
+                          allLoans: activeLedger.loans,
                           allInstallments: activeLedger.installments,
                         })
                       }
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap"
                     >
                       <Printer className="w-3.5 h-3.5" />
-                      রসিদ / A4 স্টেটমেন্ট
+                      রসিদ / A4 পাসবুক
                     </button>
                   </div>
                 </div>
@@ -746,17 +848,11 @@ export function PublicPortal({
                               </div>
                               <div className="text-base font-bold text-slate-900 mt-0.5">{loan.purpose || 'ক্ষুদ্রঋণ'}</div>
                             </div>
-                            <span
-                              className={`text-xs font-semibold ${
-                                loan.status === 'closed'
-                                  ? 'text-sky-700'
-                                  : loan.status === 'overdue'
-                                  ? 'text-red-700'
-                                  : 'text-[#0B5D38]'
-                              }`}
-                            >
-                              {loan.status === 'closed' ? 'পরিশোধিত' : loan.status === 'overdue' ? 'বকেয়া' : 'চলমান'}
-                            </span>
+                            <PaidDueSeal
+                              status={loan.status === 'closed' || due <= 0 ? 'paid' : loan.paid_amount > 0 ? 'partial' : 'due'}
+                              dueAmount={due}
+                              compact
+                            />
                           </div>
 
                           <div>
@@ -864,6 +960,7 @@ export function PublicPortal({
                                     setPrintData({
                                       member: activeLedger.member,
                                       loan: activeLedger.loans.find((l) => l.id === ins.loan_id) || activeLedger.loans[0],
+                                      allLoans: activeLedger.loans,
                                       installment: ins,
                                       allInstallments: activeLedger.installments,
                                     })
@@ -1391,11 +1488,23 @@ export function PublicPortal({
                     setAuthTab('login');
                     setAuthError('');
                   }}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                  className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
                     authTab === 'login' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                   }`}
                 >
-                  গ্রাহক সাইন-ইন
+                  সাইন-ইন
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthTab('activate');
+                    setAuthError('');
+                  }}
+                  className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                    authTab === 'activate' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  পুরোনো সক্রিয়
                 </button>
                 <button
                   type="button"
@@ -1403,7 +1512,7 @@ export function PublicPortal({
                     setAuthTab('register');
                     setAuthError('');
                   }}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                  className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
                     authTab === 'register' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                   }`}
                 >
@@ -1430,7 +1539,7 @@ export function PublicPortal({
                     required
                     value={loginId}
                     onChange={(e) => setLoginId(e.target.value)}
-                    placeholder="017XXXXXXXX বা সদস্য আইডি"
+                    placeholder="017XXXXXXXX বা SRJ-001"
                     className="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1451,7 +1560,68 @@ export function PublicPortal({
                   disabled={authLoading}
                   className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors"
                 >
-                  {authLoading ? 'যাচাই হচ্ছে...' : 'প্রবেশ করুন'}
+                  {authLoading ? 'যাচাই হচ্ছে...' : 'আমার প্রোফাইলে প্রবেশ করুন'}
+                </button>
+                <div className="pt-2 border-t border-slate-100 text-center text-xs text-slate-500">
+                  আগে থেকে ঋণ চলমান থাকলে{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthTab('activate');
+                      setAuthError('');
+                    }}
+                    className="text-[#0B5D38] font-semibold hover:underline"
+                  >
+                    সদস্য নং ও মোবাইল দিয়ে পাসওয়ার্ড সেট করুন
+                  </button>
+                </div>
+              </form>
+            ) : authTab === 'activate' ? (
+              <form onSubmit={handleActivateMember} className="p-5 space-y-3.5">
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900">
+                  ইতিপূর্বে ঋণ নেওয়া সকল গ্রাহক আপনার <strong>সদস্য নং (SRJ-...) বা ঋণ কোড (J1/25)</strong> এবং নিবন্ধিত মোবাইল নম্বর যাচাই করে নিজস্ব লগইন পাসওয়ার্ড তৈরি করতে পারবেন।
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">সদস্য নং বা ঋণ কোড *</label>
+                  <input
+                    type="text"
+                    required
+                    value={actLookup}
+                    onChange={(e) => setActLookup(e.target.value)}
+                    placeholder="যেমন: SRJ-001 অথবা J1/25"
+                    className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">নিবন্ধিত মোবাইল নম্বর *</label>
+                  <input
+                    type="text"
+                    required
+                    value={actPhone}
+                    onChange={(e) => setActPhone(e.target.value)}
+                    placeholder="01XXXXXXXXX"
+                    className="w-full px-3 py-2 text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">নতুন পাসওয়ার্ড সেট করুন *</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={4}
+                    value={actPassword}
+                    onChange={(e) => setActPassword(e.target.value)}
+                    placeholder="কমপক্ষে ৪ অক্ষর"
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                {authError && <div className="text-xs text-red-600">{authError}</div>}
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors"
+                >
+                  {authLoading ? 'সক্রিয় হচ্ছে...' : 'পাসওয়ার্ড সেট ও লগইন করুন'}
                 </button>
               </form>
             ) : (

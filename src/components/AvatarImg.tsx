@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface AvatarImgProps {
   src?: string;
@@ -9,6 +9,10 @@ interface AvatarImgProps {
 export function AvatarImg({ src, name, sizeClass = 'w-10 h-10' }: AvatarImgProps) {
   const [failed, setFailed] = useState(false);
   const initial = (name || 'স').trim().charAt(0);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (

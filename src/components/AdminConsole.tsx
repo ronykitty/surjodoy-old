@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowLeft,
+  Camera,
   Check,
   Copy,
   CreditCard,
@@ -37,6 +38,7 @@ import {
 } from 'lucide-react';
 import { convertBijoyToUnicode, formatBDT, formatBanglaDate, toBanglaDigits } from '../lib/bijoy';
 import { CLIENT_DEFAULT_SITE_CONTENT } from '../lib/defaultSiteContent';
+import { compressImageToDataUrl } from '../lib/imageUpload';
 import { ParsedLedgerRow, extractTextFromPdfFile, parseLedgerTextToRows } from '../lib/pdfImport';
 import { SUPABASE_URL, checkSupabaseConnectivity } from '../lib/supabase';
 import {
@@ -53,7 +55,8 @@ import {
   TeamUserRecord,
 } from '../types';
 import { AvatarImg } from './AvatarImg';
-import { CashflowChart, FounderCapitalBarChart, PortfolioDonutChart } from './Charts';
+import { CashflowChart, FounderCapitalBarChart, FundUtilizationChart, PortfolioDonutChart } from './Charts';
+import { PaidDueSeal, SurjodoyAutoSeal } from './OfficialSeal';
 import { PrintModal, PrintableReceiptData } from './PrintModal';
 
 type AdminTab =
@@ -96,7 +99,12 @@ export function AdminConsole({
   // Workspace State
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [dashPeriod, setDashPeriod] = useState<'all' | 'month' | '7d' | 'today'>('all');
-  const [reportFilter, setReportFilter] = useState<'all' | 'active' | 'closed' | 'founders' | 'ledger'>('all');
+  const [reportFilter, setReportFilter] = useState<
+    'all' | 'active' | 'due' | 'closed' | 'founders' | 'ledger' | 'collectors'
+  >('all');
+  const [reportSearch, setReportSearch] = useState('');
+  const [reportShowSeals, setReportShowSeals] = useState(true);
+  const [reportAutoSeal, setReportAutoSeal] = useState(true);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
 
@@ -139,10 +147,17 @@ export function AdminConsole({
     name: '',
     fatherOrHusband: '',
     phone: '',
+    email: '',
     nid: '',
     address: '',
     occupation: '',
+    photoUrl: '',
   });
+  const [memberCredReveal, setMemberCredReveal] = useState<{
+    memberNo: string;
+    phone: string;
+    password: string;
+  } | null>(null);
   const [profileActionMsg, setProfileActionMsg] = useState('');
   const [copiedMemberNo, setCopiedMemberNo] = useState('');
   const [ledgerSearch, setLedgerSearch] = useState('');
@@ -199,8 +214,18 @@ export function AdminConsole({
     password: '',
     phone: '',
     email: '',
+    photoUrl: '',
     investedAmount: '',
     sharePercent: '',
+  });
+  const [editInvestorTarget, setEditInvestorTarget] = useState<InvestorRecord | null>(null);
+  const [editInvForm, setEditInvForm] = useState({
+    fullName: '',
+    fatherName: '',
+    nid: '',
+    phone: '',
+    email: '',
+    photoUrl: '',
   });
   const [credentialReveal, setCredentialReveal] = useState<{
     title: string;
@@ -330,14 +355,17 @@ export function AdminConsole({
     setDetailMember(m);
     setProfileLoanFilter('all');
     setEditingMemberProfile(false);
+    setMemberCredReveal(null);
     setProfileActionMsg('');
     setEditMemberForm({
       name: m.name || '',
       fatherOrHusband: m.father_or_husband || '',
       phone: m.phone || '',
+      email: m.email || '',
       nid: m.nid || '',
       address: m.address || '',
       occupation: m.occupation || '',
+      photoUrl: m.photo_url || '',
     });
   };
 
@@ -664,10 +692,51 @@ export function AdminConsole({
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       setEditingMemberProfile(false);
-      setProfileActionMsg('গ্রাহকের প্রোফাইল তথ্য সংরক্ষিত হয়েছে।');
+      setProfileActionMsg('গ্রাহকের প্রোফাইল ও ছবি সংরক্ষিত হয়েছে।');
       refreshAll();
     } else {
       setProfileActionMsg(data.error || 'তথ্য সংরক্ষণ করা যায়নি।');
+    }
+  };
+
+  const handleQuickMemberPhotoUpload = async (memberId: number, file: File | undefined) => {
+    if (!file) return;
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      setEditMemberForm((prev) => ({ ...prev, photoUrl: compressed }));
+      const res = await fetch(`/api/admin/members/${memberId}`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify({ photoUrl: compressed }),
+      });
+      if (res.ok) {
+        setProfileActionMsg('গ্রাহকের প্রোফাইল ছবি সফলভাবে আপডেট হয়েছে।');
+        refreshAll();
+      } else {
+        setProfileActionMsg('ছবি আপলোড করা যায়নি।');
+      }
+    } catch {
+      setProfileActionMsg('সঠিক ছবি ফাইল নির্বাচন করুন।');
+    }
+  };
+
+  const handleResetMemberCreds = async (member: MemberRecord) => {
+    setProfileActionMsg('');
+    const res = await fetch(`/api/admin/members/${member.id}/reset-credentials`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setMemberCredReveal({
+        memberNo: data.memberNo || member.member_no,
+        phone: data.phone || member.phone,
+        password: data.generatedPassword,
+      });
+      setProfileActionMsg('গ্রাহক পোর্টালের লগইন পাসওয়ার্ড তৈরি হয়েছে।');
+    } else {
+      setProfileActionMsg(data.error || 'পাসওয়ার্ড তৈরি করা যায়নি।');
     }
   };
 
@@ -708,6 +777,7 @@ export function AdminConsole({
         password: newInv.password || undefined,
         phone: newInv.phone,
         email: newInv.email,
+        photoUrl: newInv.photoUrl || undefined,
         investedAmount: Number(newInv.investedAmount || 0),
         sharePercent: Number(newInv.sharePercent || 0),
       }),
@@ -720,8 +790,60 @@ export function AdminConsole({
         username: data.username,
         password: data.generatedPassword,
       });
-      setNewInv({ fullName: '', username: '', password: '', phone: '', email: '', investedAmount: '', sharePercent: '' });
+      setNewInv({
+        fullName: '',
+        username: '',
+        password: '',
+        phone: '',
+        email: '',
+        photoUrl: '',
+        investedAmount: '',
+        sharePercent: '',
+      });
       refreshAll();
+    }
+  };
+
+  const openEditInvestor = (inv: InvestorRecord) => {
+    setEditInvestorTarget(inv);
+    setEditInvForm({
+      fullName: inv.full_name || '',
+      fatherName: inv.father_name || '',
+      nid: inv.nid || '',
+      phone: inv.phone || '',
+      email: inv.email || '',
+      photoUrl: inv.photo_url || '',
+    });
+  };
+
+  const handleSaveInvestorProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editInvestorTarget) return;
+    const res = await fetch(`/api/admin/investors/${editInvestorTarget.id}`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: JSON.stringify(editInvForm),
+    });
+    if (res.ok) {
+      setEditInvestorTarget(null);
+      refreshAll();
+    }
+  };
+
+  const handleQuickInvestorPhotoUpload = async (invId: number, file: File | undefined) => {
+    if (!file) return;
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      const res = await fetch(`/api/admin/investors/${invId}`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify({ photoUrl: compressed }),
+      });
+      if (res.ok) {
+        refreshAll();
+      }
+    } catch {
+      // Ignore invalid image
     }
   };
 
@@ -1448,6 +1570,18 @@ export function AdminConsole({
                 </div>
               </div>
 
+              {/* Row 3B: Fund Utilization & Recovery Progress Graph */}
+              <div className="bg-white border border-slate-200 rounded-xl p-6">
+                <FundUtilizationChart
+                  totalCapital={overview.summary.totalInvestorCapital || 0}
+                  totalDisbursed={overview.summary.totalDisbursed || 0}
+                  totalPayable={overview.summary.totalPayable || 0}
+                  totalCollected={overview.summary.totalCollected || 0}
+                  totalDue={overview.summary.totalDue || 0}
+                  currentBalance={overview.summary.currentBalance || 0}
+                />
+              </div>
+
               {/* Row 4: Founders Capital Split & Field Collector Performance */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl p-6 space-y-4">
@@ -1792,12 +1926,13 @@ export function AdminConsole({
                                     setPrintData({
                                       member: m,
                                       loan: activeLoan,
+                                      allLoans: m.loans || [],
                                       installment: m.recentInstallments?.[0],
                                       allInstallments: m.recentInstallments,
                                     })
                                   }
                                   className="px-2 py-1.5 text-[11px] text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
-                                  title="প্রিন্ট রসিদ"
+                                  title="প্রিন্ট রসিদ ও পাসবুক"
                                 >
                                   <Printer className="w-3.5 h-3.5" />
                                 </button>
@@ -1962,7 +2097,23 @@ export function AdminConsole({
                   <div key={inv.id} className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3">
-                        <AvatarImg src={inv.photo_url} name={inv.full_name} sizeClass="w-12 h-12" />
+                        <div className="relative shrink-0">
+                          <AvatarImg src={inv.photo_url} name={inv.full_name} sizeClass="w-12 h-12" />
+                          {['superadmin', 'admin'].includes(authUser.role) && (
+                            <label
+                              title="বিনিয়োগকারীর ছবি পরিবর্তন করুন"
+                              className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#0B5D38] text-white flex items-center justify-center border-2 border-white shadow-xs cursor-pointer hover:bg-[#074227]"
+                            >
+                              <Camera className="w-3 h-3" />
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => handleQuickInvestorPhotoUpload(inv.id, e.target.files?.[0])}
+                              />
+                            </label>
+                          )}
+                        </div>
                         <div>
                           <div className="text-xs font-mono text-slate-500">
                             {inv.investor_code} · @{inv.username}
@@ -2018,6 +2169,14 @@ export function AdminConsole({
                           className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
                         >
                           মূলধন / লভ্যাংশ এন্ট্রি
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditInvestor(inv)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          প্রোফাইল ও ছবি
                         </button>
                         <button
                           type="button"
@@ -2381,30 +2540,67 @@ export function AdminConsole({
                 </div>
               </div>
 
-              {/* Report Filter Switcher */}
-              <div className="no-print flex flex-wrap items-center gap-1.5 p-1.5 bg-white border border-slate-200 rounded-xl w-fit">
-                {(
-                  [
-                    { id: 'all', label: `সমন্বিত পূর্ণ রিপোর্ট (${toBanglaDigits(members.length)} জন)` },
-                    { id: 'active', label: `চলমান বকেয়া তালিকা (${toBanglaDigits(overview.summary.activeLoans)})` },
-                    { id: 'closed', label: `পরিশোধিত ঋণ (${toBanglaDigits(overview.summary.closedLoans)})` },
-                    { id: 'founders', label: 'উদ্যোক্তা ও ২২ মাসের সঞ্চয়' },
-                    { id: 'ledger', label: 'অন্যান্য আয় ও ব্যয় বিবরণী' },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setReportFilter(tab.id)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                      reportFilter === tab.id
-                        ? 'bg-[#0B5D38] text-white'
-                        : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+              {/* Report Filter Switcher & Controls */}
+              <div className="no-print bg-white border border-slate-200 rounded-xl p-3 space-y-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: `সমন্বিত পূর্ণ রিপোর্ট (${toBanglaDigits(members.length)} জন)` },
+                      { id: 'active', label: `চলমান ঋণ (${toBanglaDigits(overview.summary.activeLoans)})` },
+                      { id: 'due', label: `বকেয়া / ডিউ ওয়াচলিস্ট` },
+                      { id: 'closed', label: `পরিশোধিত / PAID (${toBanglaDigits(overview.summary.closedLoans)})` },
+                      { id: 'founders', label: 'উদ্যোক্তা ও ২২ মাসের সঞ্চয়' },
+                      { id: 'ledger', label: 'অন্যান্য আয় ও ব্যয়' },
+                      { id: 'collectors', label: 'মাঠ আদায় সারসংক্ষেপ' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setReportFilter(tab.id)}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                        reportFilter === tab.id
+                          ? 'bg-[#0B5D38] text-white'
+                          : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
+                  <div className="relative flex-1 min-w-[220px] max-w-sm">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={reportSearch}
+                      onChange={(e) => setReportSearch(e.target.value)}
+                      placeholder="রিপোর্টে নাম, সদস্য নং, ঋণ কোড বা এলাকা খুঁজুন..."
+                      className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 text-slate-700">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={reportShowSeals}
+                        onChange={(e) => setReportShowSeals(e.target.checked)}
+                        className="rounded border-slate-300 text-[#0B5D38]"
+                      />
+                      <span>PAID / DUE সীল দেখান</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={reportAutoSeal}
+                        onChange={(e) => setReportAutoSeal(e.target.checked)}
+                        className="rounded border-slate-300 text-[#0B5D38]"
+                      />
+                      <span>সূর্যোদয় অটো সীল</span>
+                    </label>
+                  </div>
+                </div>
               </div>
 
               <div id="print-surface" className="print-a4 bg-white border border-slate-200 rounded-xl p-8 space-y-6">
@@ -2597,13 +2793,43 @@ export function AdminConsole({
                   </div>
                 )}
 
-                {(reportFilter === 'all' || reportFilter === 'active' || reportFilter === 'closed') && (
+                {reportFilter === 'collectors' && (
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 mb-2">মাঠ আদায় ও কর্মী ভিত্তিক আদায় বিবরণী</h3>
+                    <table className="w-full text-xs border-collapse border border-slate-200">
+                      <thead className="bg-slate-100">
+                        <tr>
+                          <th className="border border-slate-200 px-3 py-2 text-left">কর্মকর্তা / আদায়কারী</th>
+                          <th className="border border-slate-200 px-3 py-2 text-right">কিস্তি রসিদ সংখ্যা</th>
+                          <th className="border border-slate-200 px-3 py-2 text-right">মোট আদায়</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(overview.collectorStats || []).map((col) => (
+                          <tr key={col.collector}>
+                            <td className="border border-slate-200 px-3 py-2 font-semibold">{col.collector}</td>
+                            <td className="border border-slate-200 px-3 py-2 text-right font-mono tabular-nums">
+                              {toBanglaDigits(col.installmentCount)}টি
+                            </td>
+                            <td className="border border-slate-200 px-3 py-2 text-right font-mono tabular-nums font-bold text-[#0B5D38]">
+                              {formatBDT(col.totalCollected)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {(reportFilter === 'all' || reportFilter === 'active' || reportFilter === 'due' || reportFilter === 'closed') && (
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 mb-2">
                       {reportFilter === 'active'
-                        ? 'চলমান ও বকেয়া ঋণের তালিকা'
+                        ? 'চলমান ঋণের তালিকা'
+                        : reportFilter === 'due'
+                        ? 'বকেয়া / ডিউ পাওনাদার ওয়াচলিস্ট (বড় অঙ্ক থেকে ক্রমান্বয়ে)'
                         : reportFilter === 'closed'
-                        ? 'সম্পূর্ণ পরিশোধিত ঋণের তালিকা'
+                        ? 'সম্পূর্ণ পরিশোধিত (PAID) ঋণের তালিকা'
                         : `গ্রাহক ভিত্তিক ঋণ ও কিস্তি তালিকা (${toBanglaDigits(members.length)} জন)`}
                     </h3>
                     <table className="w-full text-xs border-collapse border border-slate-200">
@@ -2615,26 +2841,59 @@ export function AdminConsole({
                           <th className="border border-slate-200 px-3 py-2 text-right">মোট প্রদেয়</th>
                           <th className="border border-slate-200 px-3 py-2 text-right">আদায়</th>
                           <th className="border border-slate-200 px-3 py-2 text-right">বকেয়া</th>
+                          {reportShowSeals && <th className="border border-slate-200 px-3 py-2 text-center">সীল / অবস্থা</th>}
                         </tr>
                       </thead>
                       <tbody>
                         {members
                           .filter((m) => {
-                            const st = m.loans?.[0]?.status || m.status;
-                            if (reportFilter === 'active') return st !== 'closed' && m.status !== 'completed';
-                            if (reportFilter === 'closed') return st === 'closed' || m.status === 'completed';
-                            return true;
+                            const l = m.loans?.[0];
+                            const st = l?.status || m.status;
+                            const dueAmt = l ? Math.max(0, l.total_payable - l.paid_amount) : 0;
+                            const matchesTab =
+                              reportFilter === 'active'
+                                ? st !== 'closed' && m.status !== 'completed'
+                                : reportFilter === 'due'
+                                ? dueAmt > 0
+                                : reportFilter === 'closed'
+                                ? st === 'closed' || m.status === 'completed' || dueAmt === 0
+                                : true;
+                            if (!matchesTab) return false;
+                            const q = reportSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              m.name.toLowerCase().includes(q) ||
+                              m.member_no.toLowerCase().includes(q) ||
+                              m.phone.includes(reportSearch.trim()) ||
+                              (m.address || '').toLowerCase().includes(q) ||
+                              (l?.loan_code || '').toLowerCase().includes(q)
+                            );
+                          })
+                          .sort((a, b) => {
+                            if (reportFilter !== 'due') return 0;
+                            const dueA = a.loans?.[0] ? Math.max(0, a.loans[0].total_payable - a.loans[0].paid_amount) : 0;
+                            const dueB = b.loans?.[0] ? Math.max(0, b.loans[0].total_payable - b.loans[0].paid_amount) : 0;
+                            return dueB - dueA;
                           })
                           .map((m) => {
                             const l = m.loans?.[0];
                             const due = l ? Math.max(0, l.total_payable - l.paid_amount) : 0;
+                            const sealStatus: 'paid' | 'due' | 'partial' =
+                              l?.status === 'closed' || due <= 0 ? 'paid' : (l?.paid_amount || 0) > 0 ? 'partial' : 'due';
                             return (
                               <tr key={m.id}>
                                 <td className="border border-slate-200 px-3 py-1.5 font-mono">
                                   {l?.loan_code || m.member_no} <span className="text-slate-400">({m.member_no})</span>
                                 </td>
                                 <td className="border border-slate-200 px-3 py-1.5">
-                                  {m.name} ({toBanglaDigits(m.phone)})
+                                  <button
+                                    type="button"
+                                    onClick={() => openMemberProfile(m)}
+                                    className="font-semibold text-slate-900 hover:text-[#0B5D38] hover:underline text-left"
+                                  >
+                                    {m.name}
+                                  </button>{' '}
+                                  <span className="text-slate-500">({toBanglaDigits(m.phone)})</span>
                                 </td>
                                 <td className="border border-slate-200 px-3 py-1.5 text-right font-mono tabular-nums">
                                   {l ? `${toBanglaDigits(l.paid_installments)}/${toBanglaDigits(l.total_installments)}` : '—'}
@@ -2648,6 +2907,11 @@ export function AdminConsole({
                                 <td className="border border-slate-200 px-3 py-1.5 text-right font-mono tabular-nums font-semibold">
                                   {l ? formatBDT(due) : '—'}
                                 </td>
+                                {reportShowSeals && (
+                                  <td className="border border-slate-200 px-2 py-1 text-center">
+                                    <PaidDueSeal status={sealStatus} dueAmount={due} compact />
+                                  </td>
+                                )}
                               </tr>
                             );
                           })}
@@ -2655,6 +2919,24 @@ export function AdminConsole({
                     </table>
                   </div>
                 )}
+
+                {/* Official Footer & Surjodoy Auto Seal */}
+                <div className="pt-6 mt-4 border-t border-slate-200 flex items-end justify-between gap-4">
+                  <div className="space-y-4 text-xs text-slate-600">
+                    <div>
+                      <div className="font-semibold text-slate-800">সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প · বন্দর, নারায়ণগঞ্জ-১৪১০</div>
+                      <div className="text-[11px] text-slate-500">
+                        প্রস্তুতকারক: {authUser.fullName} · স্বয়ংক্রিয় ERP প্রতিবেদন
+                      </div>
+                    </div>
+                    <div className="pt-4 w-44 border-t border-slate-300 text-center text-[11px] font-semibold text-slate-700">
+                      প্রকল্প পরিচালক / হিসাবরক্ষক
+                    </div>
+                  </div>
+                  {reportAutoSeal && (
+                    <SurjodoyAutoSeal size="md" refCode={`RPT-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`} />
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -3924,6 +4206,39 @@ export function AdminConsole({
               </button>
             </div>
             <form onSubmit={handleCreateMember} className="p-5 space-y-3 text-xs">
+              <div className="flex items-center gap-4 p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                <AvatarImg src={newMember.photoUrl} name={newMember.name || 'নতুন গ্রাহক'} sizeClass="w-14 h-14" />
+                <div className="flex-1 space-y-1.5">
+                  <div className="font-semibold text-slate-800">গ্রাহকের ছবি আপলোড (ঐচ্ছিক)</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer font-medium">
+                      <Camera className="w-3.5 h-3.5 text-[#0B5D38]" />
+                      ছবি নির্বাচন করুন
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          const compressed = await compressImageToDataUrl(f);
+                          setNewMember({ ...newMember, photoUrl: compressed });
+                        }}
+                      />
+                    </label>
+                    {newMember.photoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setNewMember({ ...newMember, photoUrl: '' })}
+                        className="text-red-600 hover:underline"
+                      >
+                        মুছুন
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-600 mb-1">সদস্য নং (খালি রাখলে অটো তৈরি)</label>
@@ -3946,6 +4261,15 @@ export function AdminConsole({
                   />
                 </div>
                 <div>
+                  <label className="block text-slate-600 mb-1">পিতা / স্বামীর নাম</label>
+                  <input
+                    type="text"
+                    value={newMember.fatherOrHusband}
+                    onChange={(e) => setNewMember({ ...newMember, fatherOrHusband: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
                   <label className="block text-slate-600 mb-1">মোবাইল নম্বর *</label>
                   <input
                     type="text"
@@ -3953,6 +4277,15 @@ export function AdminConsole({
                     value={newMember.phone}
                     onChange={(e) => setNewMember({ ...newMember, phone: e.target.value })}
                     placeholder="017XXXXXXXX"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">NID নম্বর</label>
+                  <input
+                    type="text"
+                    value={newMember.nid}
+                    onChange={(e) => setNewMember({ ...newMember, nid: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
@@ -4190,6 +4523,27 @@ export function AdminConsole({
               </button>
             </div>
             <form onSubmit={handleCreateInvestor} className="p-5 space-y-3 text-xs">
+              <div className="flex items-center gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                <AvatarImg src={newInv.photoUrl} name={newInv.fullName || 'বিনিয়োগকারী'} sizeClass="w-12 h-12" />
+                <div className="flex-1 space-y-1">
+                  <div className="font-semibold text-slate-800">প্রোফাইল ছবি (ঐচ্ছিক)</div>
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-100 rounded-md cursor-pointer">
+                    <Camera className="w-3.5 h-3.5 text-[#0B5D38]" />
+                    ছবি আপলোড
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const compressed = await compressImageToDataUrl(f);
+                        setNewInv({ ...newInv, photoUrl: compressed });
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
               <div>
                 <label className="block text-slate-600 mb-1">পূর্ণ নাম *</label>
                 <input
@@ -4201,6 +4555,24 @@ export function AdminConsole({
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-600 mb-1">মোবাইল</label>
+                  <input
+                    type="text"
+                    value={newInv.phone}
+                    onChange={(e) => setNewInv({ ...newInv, phone: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">ইমেইল</label>
+                  <input
+                    type="email"
+                    value={newInv.email}
+                    onChange={(e) => setNewInv({ ...newInv, email: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
+                  />
+                </div>
                 <div>
                   <label className="block text-slate-600 mb-1">ইউজারনেম (খালি রাখলে অটো)</label>
                   <input
@@ -4246,6 +4618,99 @@ export function AdminConsole({
                 className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
               >
                 বিনিয়োগকারী তৈরি করুন
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Investor Profile & Photo Modal */}
+      {editInvestorTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md overflow-hidden shadow-xl">
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                বিনিয়োগকারী প্রোফাইল এডিট — {editInvestorTarget.investor_code}
+              </h3>
+              <button type="button" onClick={() => setEditInvestorTarget(null)} className="p-1 text-slate-500">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveInvestorProfile} className="p-5 space-y-3 text-xs">
+              <div className="flex items-center gap-4 p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                <AvatarImg src={editInvForm.photoUrl} name={editInvForm.fullName} sizeClass="w-14 h-14" />
+                <div className="flex-1 space-y-1.5">
+                  <div className="font-semibold text-slate-800">প্রোফাইল ছবি পরিবর্তন</div>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer">
+                    <Camera className="w-3.5 h-3.5 text-[#0B5D38]" />
+                    নতুন ছবি আপলোড
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const compressed = await compressImageToDataUrl(f);
+                        setEditInvForm({ ...editInvForm, photoUrl: compressed });
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+              <div>
+                <label className="block text-slate-600 mb-1">পূর্ণ নাম *</label>
+                <input
+                  type="text"
+                  required
+                  value={editInvForm.fullName}
+                  onChange={(e) => setEditInvForm({ ...editInvForm, fullName: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-600 mb-1">পিতার নাম</label>
+                  <input
+                    type="text"
+                    value={editInvForm.fatherName}
+                    onChange={(e) => setEditInvForm({ ...editInvForm, fatherName: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">NID নম্বর</label>
+                  <input
+                    type="text"
+                    value={editInvForm.nid}
+                    onChange={(e) => setEditInvForm({ ...editInvForm, nid: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">মোবাইল</label>
+                  <input
+                    type="text"
+                    value={editInvForm.phone}
+                    onChange={(e) => setEditInvForm({ ...editInvForm, phone: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-600 mb-1">ইমেইল</label>
+                  <input
+                    type="email"
+                    value={editInvForm.email}
+                    onChange={(e) => setEditInvForm({ ...editInvForm, email: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+              >
+                পরিবর্তন সংরক্ষণ করুন
               </button>
             </form>
           </div>
@@ -4332,13 +4797,34 @@ export function AdminConsole({
               {/* Profile Header */}
               <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-3.5">
-                  <AvatarImg src={detailMember.photo_url} name={detailMember.name} sizeClass="w-14 h-14" />
+                  <div className="relative shrink-0">
+                    <AvatarImg src={detailMember.photo_url} name={detailMember.name} sizeClass="w-14 h-14" />
+                    {canMutate && (
+                      <label
+                        title="গ্রাহকের ছবি আপলোড/পরিবর্তন করুন"
+                        className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#0B5D38] text-white flex items-center justify-center border-2 border-white shadow-xs cursor-pointer hover:bg-[#074227]"
+                      >
+                        <Camera className="w-3 h-3" />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => handleQuickMemberPhotoUpload(detailMember.id, e.target.files?.[0])}
+                        />
+                      </label>
+                    )}
+                  </div>
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-lg font-bold text-slate-900">{detailMember.name}</h3>
                       <span className={`px-2 py-0.5 text-[11px] font-semibold border rounded ${userType.toneClass}`}>
                         {userType.label}
                       </span>
+                      <PaidDueSeal
+                        status={lifetimeDue <= 0 ? 'paid' : lifetimePaid > 0 ? 'partial' : 'due'}
+                        dueAmount={lifetimeDue}
+                        compact
+                      />
                     </div>
                     <p className="text-xs text-slate-600 font-mono mt-0.5">
                       {detailMember.member_no} · {toBanglaDigits(detailMember.phone)}
@@ -4373,11 +4859,21 @@ export function AdminConsole({
                   {canMutate && (
                     <button
                       type="button"
+                      onClick={() => handleResetMemberCreds(detailMember)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      লগইন পাসওয়ার্ড
+                    </button>
+                  )}
+                  {canMutate && (
+                    <button
+                      type="button"
                       onClick={() => setEditingMemberProfile((v) => !v)}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
-                      {editingMemberProfile ? 'বাতিল' : 'তথ্য এডিট'}
+                      {editingMemberProfile ? 'বাতিল' : 'তথ্য ও ছবি এডিট'}
                     </button>
                   )}
                   <button
@@ -4397,13 +4893,54 @@ export function AdminConsole({
                   </div>
                 )}
 
+                {memberCredReveal && (
+                  <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5 text-xs text-amber-950">
+                      <div className="font-bold">গ্রাহক পোর্টাল (/member) লগইন তথ্য</div>
+                      <div className="font-mono">
+                        ইউজার আইডি: <strong>{memberCredReveal.memberNo}</strong> অথবা মোবাইল:{' '}
+                        <strong>{memberCredReveal.phone}</strong> · পাসওয়ার্ড:{' '}
+                        <strong>{memberCredReveal.password}</strong>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(
+                          `আইডি: ${memberCredReveal.memberNo} / মোবাইল: ${memberCredReveal.phone} / পাসওয়ার্ড: ${memberCredReveal.password}`
+                        );
+                      }}
+                      className="px-2.5 py-1 bg-white border border-amber-300 rounded-md text-amber-900 font-semibold"
+                    >
+                      কপি করুন
+                    </button>
+                  </div>
+                )}
+
                 {/* Inline Member Profile Editor */}
                 {editingMemberProfile && (
                   <form
                     onSubmit={handleSaveMemberProfile}
                     className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3"
                   >
-                    <div className="font-bold text-slate-900">গ্রাহকের প্রোফাইল তথ্য হালনাগাদ</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-bold text-slate-900">গ্রাহকের প্রোফাইল ও ছবি হালনাগাদ</div>
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer font-semibold">
+                        <Camera className="w-3.5 h-3.5 text-[#0B5D38]" />
+                        ছবি আপলোড
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            const compressed = await compressImageToDataUrl(f);
+                            setEditMemberForm({ ...editMemberForm, photoUrl: compressed });
+                          }}
+                        />
+                      </label>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <div>
                         <label className="block text-slate-600 mb-1">পূর্ণ নাম *</label>
@@ -4432,6 +4969,15 @@ export function AdminConsole({
                           value={editMemberForm.phone}
                           onChange={(e) => setEditMemberForm({ ...editMemberForm, phone: e.target.value })}
                           className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-600 mb-1">ইমেইল</label>
+                        <input
+                          type="email"
+                          value={editMemberForm.email}
+                          onChange={(e) => setEditMemberForm({ ...editMemberForm, email: e.target.value })}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg"
                         />
                       </div>
                       <div>
@@ -4523,6 +5069,7 @@ export function AdminConsole({
                         setPrintData({
                           member: detailMember,
                           loan: primaryLoan,
+                          allLoans: memberLoans,
                           installment: allInsts[0],
                           allInstallments: allInsts,
                         })
@@ -4530,7 +5077,7 @@ export function AdminConsole({
                       className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
                     >
                       <Printer className="w-3.5 h-3.5" />
-                      বিবরণী প্রিন্ট
+                      পূর্ণাঙ্গ পাসবুক / বিবরণী প্রিন্ট
                     </button>
                   </div>
                 </div>
@@ -4746,7 +5293,9 @@ export function AdminConsole({
                                       setPrintData({
                                         member: detailMember,
                                         loan: matchedLoan || primaryLoan,
+                                        allLoans: memberLoans,
                                         installment: ins,
+                                        allInstallments: allInsts,
                                       })
                                     }
                                     className="p-1 text-slate-500 hover:text-[#0B5D38]"

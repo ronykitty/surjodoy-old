@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AdminConsole } from './components/AdminConsole';
 import { InvestorPortal } from './components/InvestorPortal';
+import { MemberPortal } from './components/MemberPortal';
 import { PublicPortal } from './components/PublicPortal';
 import { AuthUser } from './types';
 
-type RouteView = 'public' | 'admin' | 'investor';
+type RouteView = 'public' | 'admin' | 'investor' | 'member';
 
 function resolveInitialRoute(): { view: RouteView; trackQuery: string } {
   const pathname = window.location.pathname.toLowerCase();
@@ -16,6 +17,9 @@ function resolveInitialRoute(): { view: RouteView; trackQuery: string } {
   }
   if (pathname.startsWith('/investor')) {
     return { view: 'investor', trackQuery: '' };
+  }
+  if (pathname.startsWith('/member')) {
+    return { view: 'member', trackQuery: '' };
   }
   if (pathname.startsWith('/track/')) {
     const seg = decodeURIComponent(pathname.replace('/track/', '')).trim();
@@ -83,6 +87,18 @@ export default function App() {
     );
   }
 
+  if (view === 'member' && authToken && authUser) {
+    return (
+      <MemberPortal
+        authToken={authToken}
+        authUser={authUser}
+        onLogout={handleLogout}
+        onBackHome={() => navigateTo('public', '/')}
+        onUserUpdated={(patch) => setAuthUser((prev) => (prev ? { ...prev, ...patch } : prev))}
+      />
+    );
+  }
+
   return (
     <PublicPortal
       authUser={authUser}
@@ -92,6 +108,7 @@ export default function App() {
       onLogout={handleLogout}
       onNavigateAdmin={() => navigateTo('admin', '/admin')}
       onNavigateInvestor={() => navigateTo('investor', '/investor')}
+      onNavigateMember={() => navigateTo('member', '/member')}
     />
   );
 }

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, LogOut, Printer, Save } from 'lucide-react';
+import { ArrowLeft, Camera, LogOut, Printer, Save } from 'lucide-react';
 import { formatBDT, formatBanglaDate, toBanglaDigits } from '../lib/bijoy';
+import { compressImageToDataUrl } from '../lib/imageUpload';
 import { AuthUser, InvestorRecord, InvestorTransaction } from '../types';
 import { AvatarImg } from './AvatarImg';
+import { SurjodoyAutoSeal } from './OfficialSeal';
 
 interface InvestorPortalProps {
   authToken: string;
@@ -73,13 +75,27 @@ export function InvestorPortal({ authToken, authUser, onLogout, onBackHome }: In
     }
   };
 
-  const handleFileChange = (file: File | undefined) => {
+  const handleFileChange = async (file: File | undefined) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setPhotoUrl(reader.result);
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      setPhotoUrl(compressed);
+      const res = await fetch('/api/member/profile', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ photoUrl: compressed }),
+      });
+      if (res.ok) {
+        setSavedMsg('প্রোফাইল ছবি আপলোড ও সংরক্ষণ হয়েছে।');
+        loadData();
+        setTimeout(() => setSavedMsg(''), 3000);
+      }
+    } catch {
+      setSavedMsg('ছবি আপলোড করা যায়নি।');
+    }
   };
 
   return (
@@ -131,7 +147,21 @@ export function InvestorPortal({ authToken, authUser, onLogout, onBackHome }: In
             {/* Header Summary */}
             <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4">
-                <AvatarImg src={photoUrl || investor.photo_url} name={investor.full_name} sizeClass="w-16 h-16" />
+                <div className="relative">
+                  <AvatarImg src={photoUrl || investor.photo_url} name={investor.full_name} sizeClass="w-16 h-16" />
+                  <label
+                    className="no-print absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#0B5D38] hover:bg-[#074227] text-white flex items-center justify-center shadow cursor-pointer border-2 border-white"
+                    title="ছবি আপলোড বা পরিবর্তন করুন"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => handleFileChange(e.target.files?.[0])}
+                    />
+                  </label>
+                </div>
                 <div>
                   <div className="text-xs text-slate-500 font-mono">
                     {investor.investor_code} · @{investor.username} · যোগদান: {formatBanglaDate(investor.joined_at)}
@@ -146,11 +176,14 @@ export function InvestorPortal({ authToken, authUser, onLogout, onBackHome }: In
                   </div>
                 </div>
               </div>
-              <img
-                src="/assets/aistudio/logo-horizontal-color_0a22b5ab.svg"
-                alt="সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প"
-                className="h-11 object-contain self-start sm:self-center"
-              />
+              <div className="flex items-center gap-4 self-start sm:self-center">
+                <SurjodoyAutoSeal refCode={investor.investor_code} size="sm" />
+                <img
+                  src="/assets/aistudio/logo-horizontal-color_0a22b5ab.svg"
+                  alt="সূর্যোদয় ক্ষুদ্রঋণ প্রকল্প"
+                  className="h-11 object-contain"
+                />
+              </div>
             </div>
 
             {/* KPI Strip */}

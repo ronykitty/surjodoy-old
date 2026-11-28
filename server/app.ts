@@ -443,6 +443,143 @@ export function createApiApp(): express.Express {
     })
   );
 
+  // Existing Customer Self-Activation (by Member No / Loan Code + Registered Phone + Password)
+  app.post(
+    '/api/auth/activate-member',
+    wrap(async (req, res) => {
+      const { lookup, phone, password } = req.body as {
+        lookup?: string;
+        phone?: string;
+        password?: string;
+      };
+
+      if (!lookup?.trim() || !phone?.trim() || !password || password.length < 4) {
+        res.status(400).json({
+          error: 'সদস্য নং বা ঋণ কোড, নিবন্ধিত মোবাইল নম্বর এবং কমপক্ষে ৪ অক্ষরের পাসওয়ার্ড দিন।',
+        });
+        return;
+      }
+
+      const cleanLookup = lookup.trim();
+      const cleanPhoneDigits = phone.replace(/\D/g, '');
+      const last11 = cleanPhoneDigits.slice(-11);
+
+      let member = await dbGet<{
+        id: number;
+        member_no: string;
+        name: string;
+        phone: string;
+        email: string;
+        photo_url: string;
+      }>(
+        `SELECT id, member_no, name, phone, email, photo_url
+         FROM members
+         WHERE UPPER(member_no) = UPPER(?) OR phone = ?
+         LIMIT 1`,
+        [cleanLookup, cleanLookup]
+      );
+
+      if (!member) {
+        member = await dbGet<{
+          id: number;
+          member_no: string;
+          name: string;
+          phone: string;
+          email: string;
+          photo_url: string;
+        }>(
+          `SELECT m.id, m.member_no, m.name, m.phone, m.email, m.photo_url
+           FROM members m
+           JOIN loans l ON l.member_id = m.id
+           WHERE UPPER(l.loan_code) = UPPER(?)
+           LIMIT 1`,
+          [cleanLookup]
+        );
+      }
+
+      if (!member) {
+        res.status(404).json({ error: 'এই সদস্য নং বা ঋণ কোডের কোনো গ্রাহক পাওয়া যায়নি।' });
+        return;
+      }
+
+      const storedDigits = (member.phone || '').replace(/\D/g, '');
+      if (storedDigits && last11 && storedDigits.slice(-11) !== last11) {
+        res.status(403).json({
+          error: 'প্রদত্ত মোবাইল নম্বরটি আমাদের রেকর্ডের সাথে মিলছে না। অফিসে যোগাযোগ করুন।',
+        });
+        return;
+      }
+
+      const existingUser = await dbGet<{ id: number; role: string }>(
+        `SELECT id, role FROM users
+         WHERE LOWER(COALESCE(username, '')) = LOWER(?) OR (phone IS NOT NULL AND phone = ?)
+         LIMIT 1`,
+        [member.member_no, member.phone]
+      );
+
+      if (existingUser && existingUser.role !== 'member') {
+        res.status(409).json({ error: 'এই নম্বরটি অন্য অ্যাকাউন্টের সাথে যুক্ত।' });
+        return;
+      }
+
+      const hashed = hashPassword(password);
+      let userId: number;
+      if (existingUser) {
+        userId = Number(existingUser.id);
+        await dbRun('UPDATE users SET password_hash = ?, full_name = ?, photo_url = ?, is_active = 1 WHERE id = ?', [
+          hashed,
+          member.name,
+          member.photo_url || '',
+          userId,
+        ]);
+      } else {
+        userId = await dbInsert(
+          `INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
+           VALUES (?, ?, ?, ?, ?, 'member', ?, '{}', 1)`,
+          [
+            member.email || null,
+            member.member_no.toLowerCase(),
+            member.phone || phone.trim(),
+            hashed,
+            member.name,
+            member.photo_url || '',
+          ]
+        );
+      }
+
+      await logAudit({
+        actorEmail: member.phone || member.member_no,
+        actorName: member.name,
+        actorRole: 'member',
+        action: 'MEMBER_PORTAL_ACTIVATE',
+        entityType: 'member',
+        entityId: member.member_no,
+        details: `গ্রাহক ${member.name} (${member.member_no}) অনলাইন প্রোফাইল সক্রিয় করেছেন।`,
+      });
+
+      const token = signToken({
+        userId,
+        email: member.email || '',
+        username: member.member_no.toLowerCase(),
+        role: 'member',
+        fullName: member.name,
+      });
+
+      res.status(200).json({
+        token,
+        user: {
+          id: userId,
+          email: member.email || '',
+          username: member.member_no.toLowerCase(),
+          phone: member.phone || phone.trim(),
+          role: 'member',
+          fullName: member.name,
+          photoUrl: member.photo_url || '',
+        },
+      });
+    })
+  );
+
   // Current Authenticated User
   app.get(
     '/api/auth/me',
@@ -775,13 +912,18 @@ export function createApiApp(): express.Express {
       const u = await dbGet<{
         phone: string | null;
         email: string | null;
+        username: string | null;
         full_name: string;
         photo_url: string;
-      }>('SELECT phone, email, full_name, photo_url FROM users WHERE id = ?', [req.auth!.userId]);
+      }>('SELECT phone, email, username, full_name, photo_url FROM users WHERE id = ?', [req.auth!.userId]);
 
       const member = await dbGet<Record<string, unknown>>(
-        `SELECT * FROM members WHERE phone = ? OR (email != '' AND LOWER(email) = LOWER(?)) LIMIT 1`,
-        [u?.phone || '', u?.email || '']
+        `SELECT * FROM members
+         WHERE UPPER(member_no) = UPPER(?)
+            OR (phone != '' AND phone = ?)
+            OR (email != '' AND LOWER(email) = LOWER(?))
+         LIMIT 1`,
+        [u?.username || '__none__', u?.phone || '__none__', u?.email || '__none__']
       );
 
       if (!member) {
@@ -789,12 +931,15 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      const loans = await dbAll('SELECT * FROM loans WHERE member_id = ? ORDER BY id DESC', [member.id]);
+      const loans = await dbAll<Record<string, unknown>>(
+        'SELECT * FROM loans WHERE member_id = ? ORDER BY id DESC',
+        [member.id]
+      );
       const installments = await dbAll(
         `SELECT i.*, l.loan_code FROM installments i
          JOIN loans l ON l.id = i.loan_id
          WHERE i.member_id = ?
-         ORDER BY i.id DESC`,
+         ORDER BY i.paid_at DESC, i.id DESC`,
         [member.id]
       );
       const paymentRequests = await dbAll(
@@ -802,7 +947,26 @@ export function createApiApp(): express.Express {
         [member.id]
       );
 
-      res.json({ member, loans, installments, paymentRequests });
+      const totalPrincipal = loans.reduce((s, l) => s + Number(l.principal_amount || 0), 0);
+      const totalPayable = loans.reduce((s, l) => s + Number(l.total_payable || 0), 0);
+      const totalPaid = loans.reduce((s, l) => s + Number(l.paid_amount || 0), 0);
+
+      res.json({
+        member,
+        loans,
+        installments,
+        paymentRequests,
+        summary: {
+          loanCount: loans.length,
+          activeCount: loans.filter((l) => l.status === 'active').length,
+          closedCount: loans.filter((l) => l.status === 'closed').length,
+          overdueCount: loans.filter((l) => l.status === 'overdue').length,
+          totalPrincipal,
+          totalPayable,
+          totalPaid,
+          totalDue: Math.max(0, totalPayable - totalPaid),
+        },
+      });
     })
   );
 
@@ -811,21 +975,24 @@ export function createApiApp(): express.Express {
     '/api/member/profile',
     requireAuth(),
     wrap(async (req: AuthedRequest, res) => {
-      const { email, phone, photoUrl, fullName } = req.body as {
+      const { email, phone, photoUrl, fullName, address, occupation } = req.body as {
         email?: string;
         phone?: string;
         photoUrl?: string;
         fullName?: string;
+        address?: string;
+        occupation?: string;
       };
 
       const current = await dbGet<{
         id: number;
         email: string | null;
+        username: string | null;
         phone: string | null;
         photo_url: string;
         full_name: string;
         role: string;
-      }>('SELECT id, email, phone, photo_url, full_name, role FROM users WHERE id = ?', [req.auth!.userId]);
+      }>('SELECT id, email, username, phone, photo_url, full_name, role FROM users WHERE id = ?', [req.auth!.userId]);
 
       if (!current) {
         res.status(404).json({ error: 'ইউজার পাওয়া যায়নি।' });
@@ -855,13 +1022,27 @@ export function createApiApp(): express.Express {
         ]);
       }
 
-      if (current.phone) {
-        await dbRun('UPDATE members SET email = ?, phone = ?, photo_url = ? WHERE phone = ?', [
-          nextEmail || '',
-          nextPhone || current.phone,
-          nextPhoto || '',
-          current.phone,
-        ]);
+      if (current.role === 'member' || current.phone || current.username) {
+        await dbRun(
+          `UPDATE members
+           SET email = ?,
+               phone = COALESCE(NULLIF(?, ''), phone),
+               photo_url = ?,
+               name = COALESCE(NULLIF(?, ''), name),
+               address = COALESCE(NULLIF(?, ''), address),
+               occupation = COALESCE(NULLIF(?, ''), occupation)
+           WHERE UPPER(member_no) = UPPER(?) OR (phone != '' AND phone = ?)`,
+          [
+            nextEmail || '',
+            nextPhone || '',
+            nextPhoto || '',
+            nextName || '',
+            address?.trim() || '',
+            occupation?.trim() || '',
+            current.username || '__none__',
+            current.phone || '__none__',
+          ]
+        );
       }
 
       await logAudit({
@@ -1404,47 +1585,66 @@ export function createApiApp(): express.Express {
     })
   );
 
-  // Admin: Update Member Profile Details
+  // Admin: Update Member Profile Details & Photo
   app.patch(
     '/api/admin/members/:id',
     requireAuth(['superadmin', 'admin', 'staff']),
     wrap(async (req: AuthedRequest, res) => {
       const memberId = Number(req.params.id);
-      const { name, fatherOrHusband, phone, nid, address, occupation } = req.body as {
+      const { name, fatherOrHusband, phone, email, nid, address, occupation, photoUrl } = req.body as {
         name?: string;
         fatherOrHusband?: string;
         phone?: string;
+        email?: string;
         nid?: string;
         address?: string;
         occupation?: string;
+        photoUrl?: string;
       };
 
-      const existing = await dbGet<{ id: number; member_no: string; name: string }>(
-        'SELECT id, member_no, name FROM members WHERE id = ?',
-        [memberId]
-      );
+      const existing = await dbGet<{
+        id: number;
+        member_no: string;
+        name: string;
+        father_or_husband: string;
+        phone: string;
+        email: string;
+        nid: string;
+        address: string;
+        occupation: string;
+        photo_url: string;
+      }>('SELECT * FROM members WHERE id = ?', [memberId]);
       if (!existing) {
         res.status(404).json({ error: 'গ্রাহক পাওয়া যায়নি।' });
         return;
       }
-      if (!name?.trim() || !phone?.trim()) {
+
+      const nextName = name !== undefined ? name.trim() : existing.name;
+      const nextPhone = phone !== undefined ? phone.trim() : existing.phone;
+      if (!nextName || !nextPhone) {
         res.status(400).json({ error: 'গ্রাহকের নাম ও মোবাইল নম্বর আবশ্যক।' });
         return;
       }
 
+      const nextFather = fatherOrHusband !== undefined ? fatherOrHusband.trim() : existing.father_or_husband;
+      const nextEmail = email !== undefined ? email.trim() : existing.email;
+      const nextNid = nid !== undefined ? nid.trim() : existing.nid;
+      const nextAddr = address !== undefined ? address.trim() : existing.address;
+      const nextOcc = occupation !== undefined ? occupation.trim() : existing.occupation;
+      const nextPhoto = photoUrl !== undefined ? photoUrl.trim() : existing.photo_url;
+
       await dbRun(
         `UPDATE members
-         SET name = ?, father_or_husband = ?, phone = ?, nid = ?, address = ?, occupation = ?
+         SET name = ?, father_or_husband = ?, phone = ?, email = ?, nid = ?, address = ?, occupation = ?, photo_url = ?
          WHERE id = ?`,
-        [
-          name.trim(),
-          fatherOrHusband?.trim() || '',
-          phone.trim(),
-          nid?.trim() || '',
-          address?.trim() || '',
-          occupation?.trim() || '',
-          memberId,
-        ]
+        [nextName, nextFather, nextPhone, nextEmail, nextNid, nextAddr, nextOcc, nextPhoto, memberId]
+      );
+
+      await dbRun(
+        `UPDATE users
+         SET full_name = ?, photo_url = ?, email = COALESCE(NULLIF(?, ''), email), phone = ?
+         WHERE role = 'member' AND (LOWER(COALESCE(username, '')) = LOWER(?) OR phone = ?)`,
+        [nextName, nextPhoto, nextEmail, nextPhone, existing.member_no, existing.phone]
       );
 
       await logAudit({
@@ -1454,10 +1654,81 @@ export function createApiApp(): express.Express {
         action: 'UPDATE_MEMBER_PROFILE',
         entityType: 'member',
         entityId: existing.member_no,
-        details: `${existing.name} (${existing.member_no}) এর প্রোফাইল তথ্য হালনাগাদ করা হয়েছে।`,
+        details: `${nextName} (${existing.member_no}) এর প্রোফাইল তথ্য ও ছবি হালনাগাদ করা হয়েছে।`,
       });
 
-      res.json({ ok: true });
+      res.json({ ok: true, photoUrl: nextPhoto });
+    })
+  );
+
+  // Admin: Generate / Reset Customer Portal Login Credentials
+  app.post(
+    '/api/admin/members/:id/reset-credentials',
+    requireAuth(['superadmin', 'admin', 'staff']),
+    wrap(async (req: AuthedRequest, res) => {
+      const memberId = Number(req.params.id);
+      const { customPassword } = req.body as { customPassword?: string };
+      const member = await dbGet<{
+        id: number;
+        member_no: string;
+        name: string;
+        phone: string;
+        email: string;
+        photo_url: string;
+      }>('SELECT id, member_no, name, phone, email, photo_url FROM members WHERE id = ?', [memberId]);
+
+      if (!member) {
+        res.status(404).json({ error: 'গ্রাহক পাওয়া যায়নি।' });
+        return;
+      }
+
+      const rawPassword = customPassword?.trim() || `SRJ#${Math.floor(100000 + Math.random() * 899999)}`;
+      const hashed = hashPassword(rawPassword);
+
+      const existingUser = await dbGet<{ id: number }>(
+        `SELECT id FROM users
+         WHERE LOWER(COALESCE(username, '')) = LOWER(?) OR (phone IS NOT NULL AND phone = ?)
+         LIMIT 1`,
+        [member.member_no, member.phone]
+      );
+
+      if (existingUser) {
+        await dbRun('UPDATE users SET password_hash = ?, full_name = ?, photo_url = ?, is_active = 1 WHERE id = ?', [
+          hashed,
+          member.name,
+          member.photo_url || '',
+          existingUser.id,
+        ]);
+      } else {
+        await dbRun(
+          `INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
+           VALUES (?, ?, ?, ?, ?, 'member', ?, '{}', 1)`,
+          [
+            member.email || null,
+            member.member_no.toLowerCase(),
+            member.phone || null,
+            hashed,
+            member.name,
+            member.photo_url || '',
+          ]
+        );
+      }
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'RESET_MEMBER_PASSWORD',
+        entityType: 'member',
+        entityId: member.member_no,
+        details: `গ্রাহক ${member.name} (${member.member_no}) এর অনলাইন লগইন পাসওয়ার্ড তৈরি/রিসেট করা হয়েছে।`,
+      });
+
+      res.json({
+        memberNo: member.member_no,
+        phone: member.phone,
+        generatedPassword: rawPassword,
+      });
     })
   );
 
@@ -1912,6 +2183,73 @@ export function createApiApp(): express.Express {
       });
 
       res.json({ username: inv.username, generatedPassword: newPassword });
+    })
+  );
+
+  // Admin: Update Investor Profile & Photo
+  app.patch(
+    '/api/admin/investors/:id',
+    requireAuth(['superadmin', 'admin']),
+    wrap(async (req: AuthedRequest, res) => {
+      const investorId = Number(req.params.id);
+      const { fullName, fatherName, nid, phone, email, photoUrl } = req.body as {
+        fullName?: string;
+        fatherName?: string;
+        nid?: string;
+        phone?: string;
+        email?: string;
+        photoUrl?: string;
+      };
+
+      const inv = await dbGet<{
+        id: number;
+        user_id: number | null;
+        investor_code: string;
+        full_name: string;
+        father_name: string;
+        nid: string;
+        phone: string;
+        email: string;
+        photo_url: string;
+      }>('SELECT * FROM investors WHERE id = ?', [investorId]);
+
+      if (!inv) {
+        res.status(404).json({ error: 'বিনিয়োগকারী পাওয়া যায়নি।' });
+        return;
+      }
+
+      const nextName = fullName !== undefined && fullName.trim() ? fullName.trim() : inv.full_name;
+      const nextFather = fatherName !== undefined ? fatherName.trim() : inv.father_name || '';
+      const nextNid = nid !== undefined ? nid.trim() : inv.nid || '';
+      const nextPhone = phone !== undefined ? phone.trim() : inv.phone || '';
+      const nextEmail = email !== undefined ? email.trim() : inv.email || '';
+      const nextPhoto = photoUrl !== undefined ? photoUrl.trim() : inv.photo_url || '';
+
+      await dbRun(
+        `UPDATE investors
+         SET full_name = ?, father_name = ?, nid = ?, phone = ?, email = ?, photo_url = ?
+         WHERE id = ?`,
+        [nextName, nextFather, nextNid, nextPhone, nextEmail, nextPhoto, inv.id]
+      );
+
+      if (inv.user_id) {
+        await dbRun(
+          'UPDATE users SET full_name = ?, phone = ?, email = ?, photo_url = ? WHERE id = ?',
+          [nextName, nextPhone || null, nextEmail || null, nextPhoto, inv.user_id]
+        );
+      }
+
+      await logAudit({
+        actorEmail: req.auth!.email || req.auth!.username,
+        actorName: req.auth!.fullName,
+        actorRole: req.auth!.role,
+        action: 'UPDATE_INVESTOR_PROFILE',
+        entityType: 'investor',
+        entityId: inv.investor_code,
+        details: `বিনিয়োগকারী ${nextName} (${inv.investor_code}) এর প্রোফাইল ও ছবি হালনাগাদ করা হয়েছে।`,
+      });
+
+      res.json({ ok: true, photoUrl: nextPhoto });
     })
   );
 

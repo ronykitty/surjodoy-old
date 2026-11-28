@@ -29,6 +29,7 @@ export interface LoanRecord {
   purpose: string;
   guarantor_name?: string;
   guarantor_phone?: string;
+  notes?: string;
 }
 
 export interface InstallmentRecord {
@@ -101,10 +102,14 @@ export interface InvestorRecord {
   user_id: number | null;
   investor_code: string;
   full_name: string;
+  father_name?: string;
+  nid?: string;
   username: string;
   phone: string;
   email: string;
   photo_url: string;
+  initial_capital?: number;
+  monthly_savings?: number;
   invested_amount: number;
   share_percent: number;
   total_profit_earned: number;
@@ -113,6 +118,24 @@ export interface InvestorRecord {
   status: string;
   hasPassword?: boolean;
   transactions?: InvestorTransaction[];
+}
+
+export interface OtherLedgerEntry {
+  id: number;
+  entry_type: 'income' | 'expense';
+  serial_no: number;
+  entry_month: string;
+  description: string;
+  amount: number;
+}
+
+export interface FounderSavingRow {
+  month: string;
+  faysal: number;
+  noman: number;
+  tajul: number;
+  ikbal: number;
+  mikail: number;
 }
 
 export interface AuditLogRecord {

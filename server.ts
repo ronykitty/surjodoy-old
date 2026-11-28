@@ -469,21 +469,21 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // Public Member & Kisti Lookup by Phone or Member ID
+  // Public Member & Kisti Lookup by Loan ID, Member ID, Phone, or Name
   app.get('/api/public/track', (req, res) => {
     const q = String(req.query.q || '').trim();
     if (!q) {
-      res.status(400).json({ error: 'সদস্য নম্বর (যেমন SRJ-1001) অথবা মোবাইল নম্বর লিখুন।' });
+      res.status(400).json({ error: 'সদস্য নম্বর (SRJ-001), ঋণ আইডি (J1/25) অথবা মোবাইল নম্বর লিখুন।' });
       return;
     }
 
-    const member = db
-      .prepare(`
-        SELECT id, member_no, name, phone, address, occupation, photo_url, status, joined_at
-        FROM members
-        WHERE UPPER(member_no) = UPPER(?) OR phone = ?
-        LIMIT 1
-      `)
+    const memberSelect = `
+      SELECT m.id, m.member_no, m.name, m.phone, m.address, m.occupation, m.photo_url, m.status, m.joined_at
+      FROM members m
+    `;
+
+    let member = db
+      .prepare(`${memberSelect} WHERE UPPER(m.member_no) = UPPER(?) OR m.phone = ? LIMIT 1`)
       .get(q, q) as
       | {
           id: number;
@@ -499,14 +499,37 @@ async function startServer(): Promise<void> {
       | undefined;
 
     if (!member) {
-      res.status(404).json({ error: 'এই নম্বর বা সদস্য আইডিতে কোনো তথ্য পাওয়া যায়নি।' });
+      member = db
+        .prepare(`
+          ${memberSelect}
+          JOIN loans l ON l.member_id = m.id
+          WHERE UPPER(l.loan_code) = UPPER(?)
+          LIMIT 1
+        `)
+        .get(q) as typeof member;
+    }
+
+    if (!member && q.length >= 3) {
+      const likeQ = `%${q}%`;
+      member = db
+        .prepare(`
+          ${memberSelect}
+          LEFT JOIN loans l ON l.member_id = m.id
+          WHERE m.phone LIKE ? OR UPPER(m.name) LIKE UPPER(?) OR UPPER(l.loan_code) LIKE UPPER(?)
+          LIMIT 1
+        `)
+        .get(likeQ, likeQ, likeQ) as typeof member;
+    }
+
+    if (!member) {
+      res.status(404).json({ error: 'এই নম্বর, ঋণ আইডি বা নামে কোনো তথ্য পাওয়া যায়নি।' });
       return;
     }
 
     const loans = db
       .prepare(`
         SELECT id, loan_code, principal_amount, interest_rate, total_payable, installment_amount,
-               total_installments, paid_installments, paid_amount, frequency, start_date, next_due_date, status, purpose
+               total_installments, paid_installments, paid_amount, frequency, start_date, next_due_date, status, purpose, notes
         FROM loans
         WHERE member_id = ?
         ORDER BY id DESC
@@ -520,7 +543,7 @@ async function startServer(): Promise<void> {
         JOIN loans l ON l.id = i.loan_id
         WHERE i.member_id = ?
         ORDER BY i.id DESC
-        LIMIT 30
+        LIMIT 60
       `)
       .all(member.id);
 
@@ -717,17 +740,23 @@ async function startServer(): Promise<void> {
           (SELECT COUNT(*) FROM members) as totalMembers,
           (SELECT COUNT(*) FROM members WHERE status = 'active') as activeMembers,
           (SELECT COUNT(*) FROM members WHERE status = 'overdue') as overdueMembers,
+          (SELECT COUNT(*) FROM loans) as totalLoans,
           (SELECT COUNT(*) FROM loans WHERE status = 'active') as activeLoans,
           (SELECT COUNT(*) FROM loans WHERE status = 'overdue') as overdueLoans,
           (SELECT COUNT(*) FROM loans WHERE status = 'closed') as closedLoans,
           (SELECT COALESCE(SUM(principal_amount), 0) FROM loans) as totalDisbursed,
+          (SELECT COALESCE(SUM(total_payable - principal_amount), 0) FROM loans) as totalProfit,
           (SELECT COALESCE(SUM(total_payable), 0) FROM loans) as totalPayable,
           (SELECT COALESCE(SUM(paid_amount), 0) FROM loans) as totalCollected,
           (SELECT COALESCE(SUM(total_payable - paid_amount), 0) FROM loans WHERE status != 'closed') as totalDue,
+          (SELECT COALESCE(SUM(initial_capital), 0) FROM investors) as initialCapital,
+          (SELECT COALESCE(SUM(monthly_savings), 0) FROM investors) as totalSavings,
           (SELECT COALESCE(SUM(invested_amount), 0) FROM investors) as totalInvestorCapital,
+          (SELECT COALESCE(SUM(amount), 0) FROM other_ledger WHERE entry_type = 'income') as otherIncomeTotal,
+          (SELECT COALESCE(SUM(amount), 0) FROM other_ledger WHERE entry_type = 'expense') as otherExpenseTotal,
           (SELECT COUNT(*) FROM payment_requests WHERE status = 'pending') as pendingPayments
       `)
-      .get();
+      .get() as Record<string, number>;
 
     const recentInstallments = db
       .prepare(`
@@ -735,8 +764,8 @@ async function startServer(): Promise<void> {
         FROM installments i
         JOIN members m ON m.id = i.member_id
         JOIN loans l ON l.id = i.loan_id
-        ORDER BY i.id DESC
-        LIMIT 8
+        ORDER BY i.paid_at DESC, i.id DESC
+        LIMIT 12
       `)
       .all();
 
@@ -750,32 +779,188 @@ async function startServer(): Promise<void> {
       `)
       .all();
 
-    // Monthly cashflow breakdown (last 6 months + dynamic real ledger totals)
-    const monthlySeries = [
-      { month: 'জুন ২০২৬', collected: 48500, disbursed: 40000 },
-      { month: 'জুলাই ২০২৬', collected: 54200, disbursed: 65000 },
-      { month: 'আগস্ট ২০২৬', collected: 61800, disbursed: 50000 },
-      { month: 'সেপ্টে ২০২৬', collected: 69400, disbursed: 80000 },
-      { month: 'অক্টো ২০২৬', collected: 74500, disbursed: 45000 },
-      { month: 'নভে ২০২৬', collected: 82900, disbursed: 60000 },
-    ];
+    // Compute real monthly cashflow series from SQLite installments & loans
+    const collectedByMonth = db
+      .prepare(`
+        SELECT substr(paid_at, 1, 7) as ym, COALESCE(SUM(amount), 0) as total
+        FROM installments
+        WHERE length(paid_at) >= 7
+        GROUP BY ym
+      `)
+      .all() as Array<{ ym: string; total: number }>;
 
-    res.json({ summary, recentInstallments, pendingRequests, monthlySeries });
+    const disbursedByMonth = db
+      .prepare(`
+        SELECT substr(start_date, 1, 7) as ym, COALESCE(SUM(principal_amount), 0) as total
+        FROM loans
+        WHERE length(start_date) >= 7
+        GROUP BY ym
+      `)
+      .all() as Array<{ ym: string; total: number }>;
+
+    const cMap = new Map(collectedByMonth.map((r) => [r.ym, r.total]));
+    const dMap = new Map(disbursedByMonth.map((r) => [r.ym, r.total]));
+    const allMonths = Array.from(new Set([...cMap.keys(), ...dMap.keys()])).sort().slice(-12);
+
+    const bnMonths: Record<string, string> = {
+      '01': 'জানু',
+      '02': 'ফেব্রু',
+      '03': 'মার্চ',
+      '04': 'এপ্রিল',
+      '05': 'মে',
+      '06': 'জুন',
+      '07': 'জুলাই',
+      '08': 'আগস্ট',
+      '09': 'সেপ্টে',
+      '10': 'অক্টো',
+      '11': 'নভে',
+      '12': 'ডিসে',
+    };
+    const toBnDigits = (s: string) => s.replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)]);
+    const monthlySeries = allMonths.map((ym) => {
+      const [y, m] = ym.split('-');
+      return {
+        month: `${bnMonths[m] || m} '${toBnDigits((y || '').slice(-2))}`,
+        collected: cMap.get(ym) || 0,
+        disbursed: dMap.get(ym) || 0,
+      };
+    });
+
+    let forecast = {
+      currentBalance: 5650,
+      completedProfitNote: 247500,
+      nextMonthExpectedCollection: 372000,
+      nextMonthEstimatedRisk: 74400,
+      nextMonthLoanableAmount: 303250,
+      pdfReportedCollected: 4884500,
+      pdfReportedDue: 2549500,
+    };
+    try {
+      const seedPath = path.resolve(process.cwd(), 'server', 'pdf-seed.json');
+      if (fs.existsSync(seedPath)) {
+        const meta = JSON.parse(fs.readFileSync(seedPath, 'utf8')).meta;
+        if (meta) {
+          forecast = {
+            currentBalance: meta.currentBalance ?? 5650,
+            completedProfitNote: meta.completedProfitNote ?? 247500,
+            nextMonthExpectedCollection: meta.nextMonthExpectedCollection ?? 372000,
+            nextMonthEstimatedRisk: meta.nextMonthEstimatedRisk ?? 74400,
+            nextMonthLoanableAmount: meta.nextMonthLoanableAmount ?? 303250,
+            pdfReportedCollected: meta.pdfReportedCollected ?? 4884500,
+            pdfReportedDue: meta.pdfReportedDue ?? 2549500,
+          };
+        }
+      }
+    } catch {
+      // Fallback to defaults
+    }
+
+    res.json({ summary: { ...summary, ...forecast }, recentInstallments, pendingRequests, monthlySeries });
   });
 
-  // Admin: List Members with Loans
+  // Admin: Other Income, Other Expense, Founder Savings Matrix & Charge Rules (Visible to Admin, Staff, Viewer, Superadmin)
+  app.get('/api/admin/other-ledger', requireAuth(['superadmin', 'admin', 'staff', 'viewer']), (_req, res) => {
+    const income = db
+      .prepare("SELECT * FROM other_ledger WHERE entry_type = 'income' ORDER BY serial_no DESC, id DESC")
+      .all();
+    const expense = db
+      .prepare("SELECT * FROM other_ledger WHERE entry_type = 'expense' ORDER BY serial_no DESC, id DESC")
+      .all();
+
+    let founderMonthlySavings: Array<Record<string, unknown>> = [];
+    try {
+      const seedPath = path.resolve(process.cwd(), 'server', 'pdf-seed.json');
+      if (fs.existsSync(seedPath)) {
+        founderMonthlySavings = JSON.parse(fs.readFileSync(seedPath, 'utf8')).founderMonthlySavings || [];
+      }
+    } catch {
+      founderMonthlySavings = [];
+    }
+
+    res.json({
+      income,
+      expense,
+      founderMonthlySavings,
+      loanChargeRules: [
+        { range: '১ – ১০,০০০ টাকা', fee: 200 },
+        { range: '১১,০০০ – ৩০,০০০ টাকা', fee: 300 },
+        { range: '৩১,০০০ – ৫০,০০০ টাকা', fee: 400 },
+        { range: '৫১,০০০ – ১,০০,০০০ টাকা', fee: 500 },
+      ],
+    });
+  });
+
+  app.post('/api/admin/other-ledger', requireAuth(['superadmin', 'admin']), (req: AuthedRequest, res) => {
+    const { entryType, entryMonth, description, amount } = req.body as {
+      entryType: 'income' | 'expense';
+      entryMonth?: string;
+      description: string;
+      amount: number;
+    };
+
+    if ((entryType !== 'income' && entryType !== 'expense') || !description?.trim() || !amount || amount <= 0) {
+      res.status(400).json({ error: 'ধরন (আয়/ব্যয়), বিবরণ এবং সঠিক পরিমাণ দিন।' });
+      return;
+    }
+
+    const maxSerial = (
+      db
+        .prepare('SELECT COALESCE(MAX(serial_no), 0) as m FROM other_ledger WHERE entry_type = ?')
+        .get(entryType) as { m: number }
+    ).m;
+
+    const r = db
+      .prepare(`
+        INSERT INTO other_ledger (entry_type, serial_no, entry_month, description, amount)
+        VALUES (?, ?, ?, ?, ?)
+      `)
+      .run(entryType, maxSerial + 1, entryMonth?.trim() || 'নভেম্বর ২০২৬', description.trim(), Number(amount));
+
+    logAudit({
+      actorEmail: req.auth!.email || req.auth!.username,
+      actorName: req.auth!.fullName,
+      actorRole: req.auth!.role,
+      action: entryType === 'income' ? 'ADD_OTHER_INCOME' : 'ADD_OTHER_EXPENSE',
+      entityType: 'other_ledger',
+      entityId: String(r.lastInsertRowid),
+      details: `${entryType === 'income' ? 'অন্যান্য আয়' : 'অন্যান্য ব্যয়'}: ${description.trim()} — ৳${amount} এন্ট্রি করা হয়েছে।`,
+    });
+
+    res.status(201).json({ id: Number(r.lastInsertRowid), serialNo: maxSerial + 1 });
+  });
+
+  // Admin: List Members with Loans (Fast Map Grouping for 161+ records)
   app.get('/api/admin/members', requireAuth(['superadmin', 'admin', 'staff', 'viewer']), (_req, res) => {
-    const members = db.prepare('SELECT * FROM members ORDER BY id DESC').all() as Array<Record<string, unknown>>;
+    const members = db.prepare('SELECT * FROM members ORDER BY id ASC').all() as Array<Record<string, unknown>>;
     const loans = db.prepare('SELECT * FROM loans ORDER BY id DESC').all() as Array<Record<string, unknown>>;
-    const installments = db.prepare('SELECT * FROM installments ORDER BY id DESC LIMIT 120').all() as Array<
+    const installments = db.prepare('SELECT * FROM installments ORDER BY paid_at DESC, id DESC LIMIT 2000').all() as Array<
       Record<string, unknown>
     >;
 
-    const result = members.map((m) => ({
-      ...m,
-      loans: loans.filter((l) => l.member_id === m.id),
-      recentInstallments: installments.filter((ins) => ins.member_id === m.id),
-    }));
+    const loansByMember = new Map<number, Array<Record<string, unknown>>>();
+    for (const l of loans) {
+      const mid = Number(l.member_id);
+      const arr = loansByMember.get(mid) || [];
+      arr.push(l);
+      loansByMember.set(mid, arr);
+    }
+
+    const instByMember = new Map<number, Array<Record<string, unknown>>>();
+    for (const ins of installments) {
+      const mid = Number(ins.member_id);
+      const arr = instByMember.get(mid) || [];
+      arr.push(ins);
+      instByMember.set(mid, arr);
+    }
+
+    const result = members.map((m) => {
+      const mid = Number(m.id);
+      return {
+        ...m,
+        loans: loansByMember.get(mid) || [],
+        recentInstallments: instByMember.get(mid) || [],
+      };
+    });
     res.json(result);
   });
 
@@ -1732,6 +1917,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     const installments = db.prepare('SELECT * FROM installments').all();
     const investors = db.prepare('SELECT * FROM investors').all();
     const investorTransactions = db.prepare('SELECT * FROM investor_transactions').all();
+    const otherLedger = db.prepare('SELECT * FROM other_ledger').all();
     const paymentRequests = db.prepare('SELECT * FROM payment_requests').all();
     const auditLogs = db.prepare('SELECT * FROM audit_logs').all();
     res.json({
@@ -1742,6 +1928,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
       installments,
       investors,
       investorTransactions,
+      otherLedger,
       paymentRequests,
       auditLogs,
     });

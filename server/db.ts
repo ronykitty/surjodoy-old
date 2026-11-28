@@ -30,6 +30,113 @@ export function verifyPassword(password: string, stored: string): boolean {
   return crypto.timingSafeEqual(keyBuf, derived);
 }
 
+interface PdfSeedPayload {
+  meta: {
+    lastUpdated: string;
+    mottoHistorical: string;
+    established: string;
+    initialCapital: number;
+    monthlySavingsTotal: number;
+    totalCapital: number;
+    pdfReportedCollected: number;
+    pdfReportedDue: number;
+    completedProfitNote: number;
+    otherIncomeTotal: number;
+    otherExpenseTotal: number;
+    netOtherProfit: number;
+    currentBalance: number;
+    nextMonthExpectedCollection: number;
+    nextMonthEstimatedRisk: number;
+    nextMonthLoanableAmount: number;
+  };
+  founders: Array<{
+    code: string;
+    fullName: string;
+    fatherName: string;
+    nid: string;
+    username: string;
+    key: 'faysal' | 'noman' | 'tajul' | 'ikbal' | 'mikail';
+    initialCapital: number;
+    monthlySavings: number;
+    totalCapital: number;
+    sharePercent: number;
+  }>;
+  founderMonthlySavings: Array<{
+    month: string;
+    faysal: number;
+    noman: number;
+    tajul: number;
+    ikbal: number;
+    mikail: number;
+  }>;
+  otherIncome: Array<{
+    serial: number;
+    month: string;
+    description: string;
+    amount: number;
+  }>;
+  otherExpense: Array<{
+    serial: number;
+    month: string;
+    description: string;
+    amount: number;
+  }>;
+  loans: Array<{
+    seq: number;
+    memberNo: string;
+    loanCode: string;
+    name: string;
+    phone: string;
+    hasRealPhone: boolean;
+    address: string;
+    issueDate: string;
+    principal: number;
+    profit: number;
+    totalPayable: number;
+    totalPaid: number;
+    remaining: number;
+    status: 'active' | 'closed';
+    installments: Array<{ date: string; amount: number }>;
+    notes: string;
+  }>;
+}
+
+const MONTH_MAP: Record<string, string> = {
+  Jan: '01',
+  Feb: '02',
+  Mar: '03',
+  Apr: '04',
+  May: '05',
+  Jun: '06',
+  Jul: '07',
+  Aug: '08',
+  Sep: '09',
+  Oct: '10',
+  Nov: '11',
+  Dec: '12',
+};
+
+function parseShortMonthToIso(label: string): string {
+  const m = /^([A-Za-z]{3})-(\d{2})$/.exec(label.trim());
+  if (!m) return '2025-02-01';
+  const mm = MONTH_MAP[m[1]] || '01';
+  return `20${m[2]}-${mm}-05`;
+}
+
+function addMonthsIso(dateStr: string, months: number): string {
+  const d = new Date(dateStr || '2026-11-22');
+  if (Number.isNaN(d.getTime())) return '2026-12-20';
+  d.setMonth(d.getMonth() + months);
+  return d.toISOString().slice(0, 10);
+}
+
+function ensureColumn(table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  }
+}
+
 export function initDatabase(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -67,19 +174,20 @@ export function initDatabase(): void {
       member_id INTEGER NOT NULL,
       loan_code TEXT UNIQUE NOT NULL,
       principal_amount REAL NOT NULL,
-      interest_rate REAL NOT NULL DEFAULT 12,
+      interest_rate REAL NOT NULL DEFAULT 20,
       total_payable REAL NOT NULL,
       installment_amount REAL NOT NULL,
       total_installments INTEGER NOT NULL,
       paid_installments INTEGER NOT NULL DEFAULT 0,
       paid_amount REAL NOT NULL DEFAULT 0,
-      frequency TEXT NOT NULL DEFAULT 'weekly',
+      frequency TEXT NOT NULL DEFAULT 'monthly',
       start_date TEXT NOT NULL,
       next_due_date TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'active',
       purpose TEXT DEFAULT '',
       guarantor_name TEXT DEFAULT '',
       guarantor_phone TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
     );
@@ -122,10 +230,14 @@ export function initDatabase(): void {
       user_id INTEGER,
       investor_code TEXT UNIQUE NOT NULL,
       full_name TEXT NOT NULL,
+      father_name TEXT DEFAULT '',
+      nid TEXT DEFAULT '',
       username TEXT UNIQUE NOT NULL,
       phone TEXT DEFAULT '',
       email TEXT DEFAULT '',
       photo_url TEXT DEFAULT '',
+      initial_capital REAL NOT NULL DEFAULT 0,
+      monthly_savings REAL NOT NULL DEFAULT 0,
       invested_amount REAL NOT NULL DEFAULT 0,
       share_percent REAL NOT NULL DEFAULT 0,
       total_profit_earned REAL NOT NULL DEFAULT 0,
@@ -144,6 +256,16 @@ export function initDatabase(): void {
       tx_date TEXT NOT NULL,
       recorded_by TEXT NOT NULL,
       FOREIGN KEY (investor_id) REFERENCES investors(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS other_ledger (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      entry_type TEXT NOT NULL,
+      serial_no INTEGER NOT NULL DEFAULT 0,
+      entry_month TEXT DEFAULT '',
+      description TEXT NOT NULL,
+      amount REAL NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
     CREATE TABLE IF NOT EXISTS audit_logs (
@@ -171,459 +293,269 @@ export function initDatabase(): void {
     );
   `);
 
-  seedInitialData();
+  // Safe schema evolution for pre-existing DB files
+  ensureColumn('loans', 'notes', "TEXT DEFAULT ''");
+  ensureColumn('investors', 'father_name', "TEXT DEFAULT ''");
+  ensureColumn('investors', 'nid', "TEXT DEFAULT ''");
+  ensureColumn('investors', 'initial_capital', 'REAL NOT NULL DEFAULT 0');
+  ensureColumn('investors', 'monthly_savings', 'REAL NOT NULL DEFAULT 0');
+
+  seedOrMigrateOfficialPdfLedger();
 }
 
-function seedInitialData(): void {
-  const existingUsers = db.prepare('SELECT COUNT(*) as cnt FROM users').get() as { cnt: number };
-  if (existingUsers.cnt === 0) {
-    // Superadmin account: password_hash stays NULL until claimed in UI or overridden by ADMIN_PASSCODE env var
+function seedOrMigrateOfficialPdfLedger(): void {
+  // Always ensure Superadmin account exists (and preserve any claimed password_hash)
+  const existingSuper = db
+    .prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)')
+    .get('burhanuddinrony@gmail.com') as { id: number } | undefined;
+
+  if (!existingSuper) {
     db.prepare(`
       INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+      VALUES (?, ?, ?, NULL, ?, 'superadmin', ?, ?, 1)
     `).run(
       'burhanuddinrony@gmail.com',
       'burhanuddinrony',
       '01700000000',
-      null,
       'বোরহান উদ্দিন রনি (সুপার এডমিন)',
-      'superadmin',
       '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
       JSON.stringify({ all: true, sqlConsole: true, manageRoles: true, approvePayments: true, editLoans: true, exportReports: true })
     );
+  }
+
+  // Check if official PDF ledger (loan J1/25) is already seeded
+  const hasRealPdfLoan = db.prepare("SELECT id FROM loans WHERE loan_code = 'J1/25'").get();
+  const hasOtherLedger = (db.prepare('SELECT COUNT(*) as cnt FROM other_ledger').get() as { cnt: number }).cnt > 0;
+  if (hasRealPdfLoan && hasOtherLedger) {
+    return;
+  }
+
+  const seedPath = path.resolve(process.cwd(), 'server', 'pdf-seed.json');
+  if (!fs.existsSync(seedPath)) {
+    return;
+  }
+
+  const seed = JSON.parse(fs.readFileSync(seedPath, 'utf8')) as PdfSeedPayload;
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    // Clear previous placeholder seed data while keeping superadmin credentials intact
+    db.exec(`
+      DELETE FROM installments;
+      DELETE FROM payment_requests;
+      DELETE FROM loans;
+      DELETE FROM members;
+      DELETE FROM investor_transactions;
+      DELETE FROM investors;
+      DELETE FROM other_ledger;
+      DELETE FROM users WHERE LOWER(COALESCE(email, '')) != 'burhanuddinrony@gmail.com';
+    `);
+
+    const insertStaffUser = db.prepare(`
+      INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
+      VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 1)
+    `);
+
+    // Add default staff/field officer profiles aligned with the PDF's field collectors
+    insertStaffUser.run(
+      'faysal.admin@surjodoy.org',
+      'faysal_admin',
+      '01710000001',
+      'মোঃ ফয়সাল (উদ্যোক্তা ও এডমিন)',
+      'admin',
+      '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
+      JSON.stringify({ collectInstallments: true, addMembers: true, approvePayments: true, viewReports: true })
+    );
+
+    const insertMember = db.prepare(`
+      INSERT INTO members (member_no, name, father_or_husband, phone, email, nid, address, occupation, photo_url, status, joined_at, created_by)
+      VALUES (?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, 'pdf-import')
+    `);
+
+    const insertLoan = db.prepare(`
+      INSERT INTO loans (
+        member_id, loan_code, principal_amount, interest_rate, total_payable,
+        installment_amount, total_installments, paid_installments, paid_amount,
+        frequency, start_date, next_due_date, status, purpose, guarantor_name, guarantor_phone, notes
+      ) VALUES (?, ?, ?, 20, ?, ?, ?, ?, ?, 'monthly', ?, ?, ?, ?, '', '', ?)
+    `);
+
+    const insertInstallment = db.prepare(`
+      INSERT INTO installments (loan_id, member_id, installment_no, amount, paid_at, payment_method, trx_id, collected_by, receipt_no, notes)
+      VALUES (?, ?, ?, ?, ?, 'cash', '', ?, ?, ?)
+    `);
+
+    let firstActiveMemberId: number | null = null;
+    let firstActiveLoanId: number | null = null;
+    let firstActivePhone = '';
+
+    for (const row of seed.loans) {
+      const collectorMatch = /\((Faysal|Noman|Tajul|Ikbal|Mikail)\)/i.exec(row.name);
+      const collectorName = collectorMatch ? collectorMatch[1] : 'সূর্যোদয় মাঠ কর্মকর্তা';
+      const photoUrl =
+        /বেগম|আক্তার|খাতুন|মরিয়ম|সাহেরা|শিরিনা|সেলিনা|খাদিজা|তাছলিমা|কুলসুম|রেহেনা/.test(row.name)
+          ? '/src/assets/images/member_portrait_female_1_1795846316583.jpg'
+          : '/src/assets/images/member_portrait_male_1_1795846315826.jpg';
+
+      const memberStatus = row.status === 'closed' ? 'completed' : 'active';
+      const mRes = insertMember.run(
+        row.memberNo,
+        row.name,
+        '',
+        row.phone,
+        row.address,
+        'ক্ষুদ্র ব্যবসা ও ব্যক্তিগত ঋণ',
+        photoUrl,
+        memberStatus,
+        row.issueDate,
+      );
+      const memberId = Number(mRes.lastInsertRowid);
+
+      const instCount = row.installments.length;
+      const totalInst = row.status === 'closed' ? Math.max(1, instCount) : Math.max(10, instCount);
+      const instAmount = Math.round(row.totalPayable / totalInst);
+      const lastPaidDate = instCount > 0 ? row.installments[instCount - 1].date : row.issueDate;
+      const nextDueDate = row.status === 'closed' ? lastPaidDate : addMonthsIso(lastPaidDate, 1);
+
+      const lRes = insertLoan.run(
+        memberId,
+        row.loanCode,
+        row.principal,
+        row.totalPayable,
+        instAmount,
+        totalInst,
+        instCount,
+        row.totalPaid,
+        row.issueDate,
+        nextDueDate,
+        row.status,
+        row.address ? `${row.address} এলাকার ঋণ হিসাব` : 'ক্ষুদ্রঋণ প্রকল্প',
+        row.notes || ''
+      );
+      const loanId = Number(lRes.lastInsertRowid);
+
+      if (!firstActiveLoanId && row.status === 'active' && row.hasRealPhone) {
+        firstActiveMemberId = memberId;
+        firstActiveLoanId = loanId;
+        firstActivePhone = row.phone;
+      }
+
+      row.installments.forEach((inst, kIdx) => {
+        const instNo = kIdx + 1;
+        const receiptNo = `SRJ-${row.loanCode.replace('/', '')}-${String(instNo).padStart(2, '0')}`;
+        insertInstallment.run(
+          loanId,
+          memberId,
+          instNo,
+          inst.amount,
+          inst.date,
+          collectorName,
+          receiptNo,
+          `${instNo} নং কিস্তি আদায় (পিডিএফ লেজার)`
+        );
+      });
+    }
+
+    // Seed one sample pending online payment request linked to a real active borrower
+    if (firstActiveMemberId && firstActiveLoanId) {
+      db.prepare(`
+        INSERT INTO payment_requests (member_id, loan_id, amount, method, sender_phone, trx_id, notes, status)
+        VALUES (?, ?, 4000, 'bkash', ?, 'BKS26112201', 'চলমান কিস্তির অনলাইন পেমেন্ট যাচাই অনুরোধ', 'pending')
+      `).run(firstActiveMemberId, firstActiveLoanId, firstActivePhone);
+    }
+
+    // Seed the 5 official Founders / Investors + 22 months of savings (৳11,50,000 + ৳2,11,000 = ৳13,61,000)
+    const insertInvUser = db.prepare(`
+      INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
+      VALUES (NULL, ?, '', NULL, ?, 'investor', ?, '{"investorPortal":true}', 1)
+    `);
+    const insertInvestor = db.prepare(`
+      INSERT INTO investors (
+        user_id, investor_code, full_name, father_name, nid, username, phone, email, photo_url,
+        initial_capital, monthly_savings, invested_amount, share_percent, total_profit_earned, profit_withdrawn, joined_at, status
+      ) VALUES (?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, 0, '2025-01-01', 'active')
+    `);
+    const insertInvTx = db.prepare(`
+      INSERT INTO investor_transactions (investor_id, tx_type, amount, note, tx_date, recorded_by)
+      VALUES (?, ?, ?, ?, ?, 'system')
+    `);
+
+    // Estimated proportional share from completed-loan realized profit note (৳2,47,500)
+    const realizedProfitPool = seed.meta.completedProfitNote || 247500;
+    const investorIdMap: Record<string, number> = {};
+
+    seed.founders.forEach((f, idx) => {
+      const photo =
+        idx % 2 === 0
+          ? '/src/assets/images/investor_portrait_male_1_1795846315893.jpg'
+          : '/src/assets/images/member_portrait_male_1_1795846315826.jpg';
+      const uRes = insertInvUser.run(f.username, f.fullName, photo);
+      const userId = Number(uRes.lastInsertRowid);
+      const estProfit = Math.round((realizedProfitPool * f.sharePercent) / 100);
+
+      const iRes = insertInvestor.run(
+        userId,
+        f.code,
+        f.fullName,
+        f.fatherName,
+        f.nid,
+        f.username,
+        photo,
+        f.initialCapital,
+        f.monthlySavings,
+        f.totalCapital,
+        f.sharePercent,
+        estProfit
+      );
+      const invId = Number(iRes.lastInsertRowid);
+      investorIdMap[f.key] = invId;
+
+      insertInvTx.run(invId, 'deposit', f.initialCapital, 'প্রাথমিক এককালীন মূলধন (জানুয়ারি ২০২৫)', '2025-01-01');
+      if (estProfit > 0) {
+        insertInvTx.run(invId, 'profit', estProfit, 'সম্পন্ন ঋণের আনুপাতিক অর্জিত মুনাফা অংশ', '2026-11-22');
+      }
+    });
+
+    for (const sav of seed.founderMonthlySavings) {
+      const txDate = parseShortMonthToIso(sav.month);
+      (['faysal', 'noman', 'tajul', 'ikbal', 'mikail'] as const).forEach((k) => {
+        const amt = sav[k];
+        if (amt > 0 && investorIdMap[k]) {
+          insertInvTx.run(investorIdMap[k], 'deposit', amt, `মাসিক সঞ্চয় (${sav.month})`, txDate);
+        }
+      });
+    }
+
+    // Seed Other Income (137 rows, ৳40,500) & Other Expense (143 rows, ৳41,550)
+    const insertOther = db.prepare(`
+      INSERT INTO other_ledger (entry_type, serial_no, entry_month, description, amount)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    for (const inc of seed.otherIncome) {
+      insertOther.run('income', inc.serial, inc.month, inc.description, inc.amount);
+    }
+    for (const exp of seed.otherExpense) {
+      insertOther.run('expense', exp.serial, exp.month, exp.description, exp.amount);
+    }
 
     db.prepare(`
-      INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+      INSERT INTO audit_logs (actor_email, actor_name, actor_role, action, entity_type, entity_id, details)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
-      'staff.mahmud@surjodoy.org',
-      'mahmud_staff',
-      '01712345678',
-      null,
-      'মাহমুদুল হাসান (মাঠ কর্মকর্তা)',
-      'staff',
-      '/src/assets/images/member_portrait_male_1_1795846315826.jpg',
-      JSON.stringify({ collectInstallments: true, addMembers: true, viewReports: true })
+      'burhanuddinrony@gmail.com',
+      'বোরহান উদ্দিন রনি',
+      'superadmin',
+      'OFFICIAL_LEDGER_IMPORT',
+      'ledger',
+      '21-NOV-2026-PDF',
+      `অফিশিয়াল পিডিএফ হিসাব (১৬১টি ঋণ ৳৬১,৯৫,০০০ বিতরণ, ৫ উদ্যোক্তার ৳১৩,৬১,০০০ পুঁজি ও অন্যান্য আয়-ব্যয়) ডাটাবেজে সম্পূর্ণ সংযুক্ত হয়েছে।`
     );
+
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
   }
-
-  const existingMembers = db.prepare('SELECT COUNT(*) as cnt FROM members').get() as { cnt: number };
-  if (existingMembers.cnt > 0) return;
-
-  const membersSeed = [
-    {
-      member_no: 'SRJ-1001',
-      name: 'রাহেলা বেগম',
-      father_or_husband: 'মোঃ করিম মিয়া',
-      phone: '01711000101',
-      email: 'rahela@example.com',
-      nid: '1988269123451',
-      address: 'মিরপুর-১০, ঢাকা-১২১৬',
-      occupation: 'দর্জি ও বুটিক ব্যবসা',
-      photo_url: '/src/assets/images/member_portrait_female_1_1795846316583.jpg',
-      status: 'active',
-      joined_at: '2023-03-15',
-    },
-    {
-      member_no: 'SRJ-1002',
-      name: 'মোঃ শফিকুল ইসলাম',
-      father_or_husband: 'আব্দুল জব্বার',
-      phone: '01819000102',
-      email: '',
-      nid: '1985269123452',
-      address: 'সাভার বাজার রোড, ঢাকা',
-      occupation: 'মুদি ও স্টেশনারি দোকান',
-      photo_url: '/src/assets/images/member_portrait_male_1_1795846315826.jpg',
-      status: 'active',
-      joined_at: '2023-07-10',
-    },
-    {
-      member_no: 'SRJ-1003',
-      name: 'নাসরিন আক্তার',
-      father_or_husband: 'মোঃ রফিকুল ইসলাম',
-      phone: '01911000103',
-      email: '',
-      nid: '1991269123453',
-      address: 'উত্তরা সেক্টর-৭, ঢাকা',
-      occupation: 'হাঁস-মুরগি খামার',
-      photo_url: '/src/assets/images/investor_portrait_female_1_1795846317111.jpg',
-      status: 'overdue',
-      joined_at: '2024-01-20',
-    },
-    {
-      member_no: 'SRJ-1004',
-      name: 'কামাল উদ্দিন',
-      father_or_husband: 'মৃত সোলায়মান',
-      phone: '01611000104',
-      email: '',
-      nid: '1982269123454',
-      address: 'টঙ্গী স্টেশন রোড, গাজীপুর',
-      occupation: 'ব্যাটারিচালিত অটো গ্যারেজ',
-      photo_url: '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
-      status: 'completed',
-      joined_at: '2022-11-05',
-    },
-    {
-      member_no: 'SRJ-1005',
-      name: 'সাবিনা ইয়াসমিন',
-      father_or_husband: 'মোঃ জাহাঙ্গীর আলম',
-      phone: '01755000105',
-      email: '',
-      nid: '1993269123455',
-      address: 'জয়দেবপুর, গাজীপুর',
-      occupation: 'কাপড়ের দোকান',
-      photo_url: '/src/assets/images/member_portrait_female_1_1795846316583.jpg',
-      status: 'active',
-      joined_at: '2024-08-12',
-    },
-    {
-      member_no: 'SRJ-1006',
-      name: 'আব্দুর রহমান',
-      father_or_husband: 'মোঃ ইসমাইল হোসেন',
-      phone: '01788000106',
-      email: '',
-      nid: '1987269123456',
-      address: 'কেরানীগঞ্জ, ঢাকা',
-      occupation: 'সবজি ও ফল পাইকারি ব্যবসা',
-      photo_url: '/src/assets/images/member_portrait_male_1_1795846315826.jpg',
-      status: 'active',
-      joined_at: '2025-02-01',
-    },
-  ];
-
-  const insertMember = db.prepare(`
-    INSERT INTO members (member_no, name, father_or_husband, phone, email, nid, address, occupation, photo_url, status, joined_at, created_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'system')
-  `);
-
-  const memberIds: number[] = [];
-  for (const m of membersSeed) {
-    const res = insertMember.run(
-      m.member_no,
-      m.name,
-      m.father_or_husband,
-      m.phone,
-      m.email,
-      m.nid,
-      m.address,
-      m.occupation,
-      m.photo_url,
-      m.status,
-      m.joined_at
-    );
-    memberIds.push(Number(res.lastInsertRowid));
-  }
-
-  const loansSeed = [
-    {
-      member_idx: 0,
-      loan_code: 'LN-2026-001',
-      principal: 50000,
-      rate: 12,
-      total_payable: 56000,
-      installment_amount: 1400,
-      total_installments: 40,
-      paid_installments: 26,
-      paid_amount: 36400,
-      frequency: 'weekly',
-      start_date: '2026-05-15',
-      next_due_date: '2026-11-30',
-      status: 'active',
-      purpose: 'সেলাই মেশিন ও কাপড় ক্রয়',
-      guarantor_name: 'হাজেরা খাতুন',
-      guarantor_phone: '01711998877',
-    },
-    {
-      member_idx: 1,
-      loan_code: 'LN-2026-002',
-      principal: 80000,
-      rate: 10,
-      total_payable: 88000,
-      installment_amount: 2200,
-      total_installments: 40,
-      paid_installments: 32,
-      paid_amount: 70400,
-      frequency: 'weekly',
-      start_date: '2026-04-02',
-      next_due_date: '2026-12-01',
-      status: 'active',
-      purpose: 'মুদি দোকানের মালামাল বৃদ্ধি',
-      guarantor_name: 'মোঃ সাইফুল ইসলাম',
-      guarantor_phone: '01811223344',
-    },
-    {
-      member_idx: 2,
-      loan_code: 'LN-2026-003',
-      principal: 40000,
-      rate: 12,
-      total_payable: 44800,
-      installment_amount: 1120,
-      total_installments: 40,
-      paid_installments: 14,
-      paid_amount: 15680,
-      frequency: 'weekly',
-      start_date: '2026-07-01',
-      next_due_date: '2026-11-15',
-      status: 'overdue',
-      purpose: 'পোল্ট্রি খাদ্য ও বাচ্চা ক্রয়',
-      guarantor_name: 'জসিম উদ্দিন',
-      guarantor_phone: '01911223355',
-    },
-    {
-      member_idx: 3,
-      loan_code: 'LN-2025-018',
-      principal: 60000,
-      rate: 10,
-      total_payable: 66000,
-      installment_amount: 5500,
-      total_installments: 12,
-      paid_installments: 12,
-      paid_amount: 66000,
-      frequency: 'monthly',
-      start_date: '2025-10-01',
-      next_due_date: '2026-10-01',
-      status: 'closed',
-      purpose: 'গ্যারেজের যন্ত্রপাতি',
-      guarantor_name: 'আনোয়ার হোসেন',
-      guarantor_phone: '01611445566',
-    },
-    {
-      member_idx: 4,
-      loan_code: 'LN-2026-004',
-      principal: 100000,
-      rate: 12,
-      total_payable: 112000,
-      installment_amount: 4667,
-      total_installments: 24,
-      paid_installments: 10,
-      paid_amount: 46670,
-      frequency: 'monthly',
-      start_date: '2026-01-10',
-      next_due_date: '2026-12-10',
-      status: 'active',
-      purpose: 'রেডিমেড গার্মেন্টস ব্যবসা',
-      guarantor_name: 'ফারুক আহমেদ',
-      guarantor_phone: '01755889900',
-    },
-    {
-      member_idx: 5,
-      loan_code: 'LN-2026-005',
-      principal: 30000,
-      rate: 10,
-      total_payable: 33000,
-      installment_amount: 1100,
-      total_installments: 30,
-      paid_installments: 18,
-      paid_amount: 19800,
-      frequency: 'weekly',
-      start_date: '2026-06-20',
-      next_due_date: '2026-11-29',
-      status: 'active',
-      purpose: 'পাইকারি সবজি মূলধন',
-      guarantor_name: 'হাসান আলী',
-      guarantor_phone: '01788332211',
-    },
-  ];
-
-  const insertLoan = db.prepare(`
-    INSERT INTO loans (
-      member_id, loan_code, principal_amount, interest_rate, total_payable,
-      installment_amount, total_installments, paid_installments, paid_amount,
-      frequency, start_date, next_due_date, status, purpose, guarantor_name, guarantor_phone
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const insertInstallment = db.prepare(`
-    INSERT INTO installments (loan_id, member_id, installment_no, amount, paid_at, payment_method, trx_id, collected_by, receipt_no, notes)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const loanIds: number[] = [];
-  loansSeed.forEach((l, idx) => {
-    const memberId = memberIds[l.member_idx];
-    const res = insertLoan.run(
-      memberId,
-      l.loan_code,
-      l.principal,
-      l.rate,
-      l.total_payable,
-      l.installment_amount,
-      l.total_installments,
-      l.paid_installments,
-      l.paid_amount,
-      l.frequency,
-      l.start_date,
-      l.next_due_date,
-      l.status,
-      l.purpose,
-      l.guarantor_name,
-      l.guarantor_phone
-    );
-    const loanId = Number(res.lastInsertRowid);
-    loanIds.push(loanId);
-
-    // Seed recent 4 installments per loan for clean ledger history
-    const startInst = Math.max(1, l.paid_installments - 3);
-    for (let k = startInst; k <= l.paid_installments; k++) {
-      const monthOffset = l.paid_installments - k;
-      const d = new Date('2026-11-22T10:30:00Z');
-      d.setDate(d.getDate() - monthOffset * 7 - idx * 2);
-      const receipt = `RCP-${2026}${String(idx + 1).padStart(2, '0')}${String(k).padStart(3, '0')}`;
-      const method = k % 3 === 0 ? 'bkash' : k % 4 === 0 ? 'nagad' : 'cash';
-      insertInstallment.run(
-        loanId,
-        memberId,
-        k,
-        l.installment_amount,
-        d.toISOString(),
-        method,
-        method === 'cash' ? '' : `TRX${908100 + idx * 50 + k}`,
-        'মাহমুদুল হাসান',
-        receipt,
-        `${k} নং কিস্তি আদায়`
-      );
-    }
-  });
-
-  // Seed pending online payment requests
-  const insertReq = db.prepare(`
-    INSERT INTO payment_requests (member_id, loan_id, amount, method, sender_phone, trx_id, notes, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
-  `);
-  insertReq.run(memberIds[0], loanIds[0], 1400, 'bkash', '01711000101', 'BKS889120A', '২৭ তম কিস্তি বিকাশ পেমেন্ট');
-  insertReq.run(memberIds[2], loanIds[2], 2240, 'nagad', '01911000103', 'NGD554019K', 'বকেয়া ২ কিস্তি একসাথে পরিশোধ');
-
-  // Seed 4 Investor Profiles
-  const investorsSeed = [
-    {
-      code: 'INV-01',
-      name: 'বোরহান উদ্দিন রনি',
-      username: 'burhanuddin_inv',
-      phone: '01700000000',
-      email: 'burhanuddinrony@gmail.com',
-      photo: '/src/assets/images/investor_portrait_male_1_1795846315893.jpg',
-      invested: 450000,
-      share: 45,
-      profit: 68500,
-      withdrawn: 25000,
-      joined: '2022-06-01',
-    },
-    {
-      code: 'INV-02',
-      name: 'রফিকুল ইসলাম চৌধুরী',
-      username: 'rafiq_invest',
-      phone: '01712990011',
-      email: 'rafiq.investor@example.com',
-      photo: '/src/assets/images/member_portrait_male_1_1795846315826.jpg',
-      invested: 250000,
-      share: 25,
-      profit: 38000,
-      withdrawn: 12000,
-      joined: '2022-08-15',
-    },
-    {
-      code: 'INV-03',
-      name: 'সালমা আক্তার লিজা',
-      username: 'salma_invest',
-      phone: '01815990022',
-      email: '',
-      photo: '/src/assets/images/investor_portrait_female_1_1795846317111.jpg',
-      invested: 200000,
-      share: 20,
-      profit: 30400,
-      withdrawn: 10000,
-      joined: '2023-01-10',
-    },
-    {
-      code: 'INV-04',
-      name: 'কামরুল হাসান তানভীর',
-      username: 'kamrul_invest',
-      phone: '01914990033',
-      email: '',
-      photo: '/src/assets/images/member_portrait_male_1_1795846315826.jpg',
-      invested: 100000,
-      share: 10,
-      profit: 15200,
-      withdrawn: 0,
-      joined: '2024-03-01',
-    },
-  ];
-
-  const insertUser = db.prepare(`
-    INSERT INTO users (email, username, phone, password_hash, full_name, role, photo_url, permissions_json, is_active)
-    VALUES (?, ?, ?, NULL, ?, 'investor', ?, ?, 1)
-  `);
-  const insertInvestor = db.prepare(`
-    INSERT INTO investors (user_id, investor_code, full_name, username, phone, email, photo_url, invested_amount, share_percent, total_profit_earned, profit_withdrawn, joined_at, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
-  `);
-  const insertInvTx = db.prepare(`
-    INSERT INTO investor_transactions (investor_id, tx_type, amount, note, tx_date, recorded_by)
-    VALUES (?, ?, ?, ?, ?, 'system')
-  `);
-
-  investorsSeed.forEach((inv, i) => {
-    let userId: number | null = null;
-    if (i === 0) {
-      const superRow = db.prepare('SELECT id FROM users WHERE email = ?').get('burhanuddinrony@gmail.com') as { id: number } | undefined;
-      userId = superRow ? superRow.id : null;
-    } else {
-      const uRes = insertUser.run(
-        inv.email || null,
-        inv.username,
-        inv.phone,
-        inv.name,
-        inv.photo,
-        JSON.stringify({ investorPortal: true })
-      );
-      userId = Number(uRes.lastInsertRowid);
-    }
-
-    const iRes = insertInvestor.run(
-      userId,
-      inv.code,
-      inv.name,
-      inv.username,
-      inv.phone,
-      inv.email,
-      inv.photo,
-      inv.invested,
-      inv.share,
-      inv.profit,
-      inv.withdrawn,
-      inv.joined
-    );
-    const invId = Number(iRes.lastInsertRowid);
-    insertInvTx.run(invId, 'deposit', inv.invested, 'প্রাথমিক মূলধন বিনিয়োগ', inv.joined);
-    insertInvTx.run(invId, 'profit', inv.profit, 'বার্ষিক লভ্যাংশ বণ্টন (২০২৩–২০২৬)', '2026-10-31');
-    if (inv.withdrawn > 0) {
-      insertInvTx.run(invId, 'withdrawal', inv.withdrawn, 'লভ্যাংশ উত্তোলন', '2026-11-10');
-    }
-  });
-
-  // Seed initial transparent audit log entries
-  const insertAudit = db.prepare(`
-    INSERT INTO audit_logs (actor_email, actor_name, actor_role, action, entity_type, entity_id, details)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  insertAudit.run(
-    'burhanuddinrony@gmail.com',
-    'বোরহান উদ্দিন রনি',
-    'superadmin',
-    'SYSTEM_INIT',
-    'ledger',
-    'SURJODOY-DB',
-    'সূর্যোদয় ক্ষুদ্রঋণ প্রকল্পের ২০২২–২০২৬ হিসাব ডাটাবেজ ও বিনিয়োগকারী প্রোফাইল সংযুক্ত করা হয়েছে।'
-  );
-  insertAudit.run(
-    'staff.mahmud@surjodoy.org',
-    'মাহমুদুল হাসান',
-    'staff',
-    'COLLECT_INSTALLMENT',
-    'loan',
-    'LN-2026-001',
-    'রাহেলা বেগম (SRJ-1001) এর ২৬ তম কিস্তি ৳১,৪০০ আদায় সম্পন্ন হয়েছে।'
-  );
 }
 
 export function logAudit(params: {

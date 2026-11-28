@@ -412,12 +412,16 @@ export function PublicPortal({
                 </div>
 
                 <div className="space-y-3">
-                  <p className="text-sm font-semibold text-[#F58220]">নতুন দিনের স্বপ্ন, আপনার পাশে আমরা</p>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#F58220]">
+                    <span>নতুন দিনের স্বপ্ন, আপনার পাশে আমরা</span>
+                    <span className="text-slate-300">|</span>
+                    <span className="text-slate-500 font-normal">স্থাপিত: জানুয়ারি ২০২৫ · ঐক্যের পথে বন্ধুর সাথে বদলে যাব বদলে দিতে...</span>
+                  </div>
                   <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-snug max-w-2xl">
                     স্বচ্ছ কিস্তি হিসাব, তাৎক্ষণিক রসিদ ও অনলাইন পেমেন্ট সুবিধা
                   </h1>
                   <p className="text-base text-slate-600 max-w-xl leading-relaxed">
-                    আপনার মোবাইল নম্বর অথবা সদস্য নম্বর (যেমন <span className="font-mono font-medium text-slate-800">SRJ-1001</span>) দিয়ে চলমান ঋণ, পরিশোধিত কিস্তি ও বকেয়া অবস্থা মুহূর্তেই যাচাই করুন।
+                    আপনার মোবাইল নম্বর, সদস্য নং (<span className="font-mono font-medium text-slate-800">SRJ-001</span>) অথবা ঋণ আইডি (<span className="font-mono font-medium text-slate-800">J1/25</span>) দিয়ে চলমান ঋণ, পরিশোধিত কিস্তি ও বকেয়া অবস্থা মুহূর্তেই যাচাই করুন।
                   </p>
                 </div>
 
@@ -435,7 +439,7 @@ export function PublicPortal({
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="সদস্য নং (SRJ-1001) বা মোবাইল (01711000101)"
+                      placeholder="ঋণ আইডি (J1/25), সদস্য নং (SRJ-001) বা মোবাইল (01972807001)"
                       className="w-full pl-10 pr-4 py-3 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0B5D38]/30 focus:border-[#0B5D38]"
                     />
                   </div>
@@ -451,7 +455,7 @@ export function PublicPortal({
                 {/* Quick Sample Lookup Triggers */}
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                   <span>দ্রুত পরীক্ষা:</span>
-                  {['SRJ-1001', 'SRJ-1002', 'SRJ-1003', '01711000101'].map((sample) => (
+                  {['J1/25', 'SRJ-001', '01972807001', 'Nov161/26'].map((sample) => (
                     <button
                       key={sample}
                       type="button"
@@ -712,6 +716,12 @@ export function PublicPortal({
                             </div>
                           </div>
                         </div>
+
+                        {loan.notes && (
+                          <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-1.5">
+                            মন্তব্য: {loan.notes}
+                          </div>
+                        )}
 
                         {loan.status !== 'closed' && (
                           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">

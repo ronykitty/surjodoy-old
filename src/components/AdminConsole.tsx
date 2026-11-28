@@ -232,6 +232,7 @@ export function AdminConsole({
   const [cmsContent, setCmsContent] = useState<SiteContent>(CLIENT_DEFAULT_SITE_CONTENT);
   const [cmsSaving, setCmsSaving] = useState(false);
   const [cmsSaveMsg, setCmsSaveMsg] = useState('');
+  const [dataLoadError, setDataLoadError] = useState('');
 
   const isStaffAccess =
     authUser && ['superadmin', 'admin', 'staff', 'viewer'].includes(authUser.role);
@@ -254,9 +255,33 @@ export function AdminConsole({
     [authToken]
   );
 
+  const filteredMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    return members.filter((m) => {
+      const matchesSearch =
+        !q ||
+        m.name.toLowerCase().includes(q) ||
+        m.member_no.toLowerCase().includes(q) ||
+        m.phone.includes(memberSearch.trim()) ||
+        (m.address || '').toLowerCase().includes(q) ||
+        (m.loans || []).some((l) => l.loan_code.toLowerCase().includes(q));
+      const matchesFilter = memberFilter === 'all' || m.status === memberFilter;
+      return matchesSearch && matchesFilter;
+    });
+  }, [members, memberSearch, memberFilter]);
+
+  const pageSize = 25;
+  const totalMemberPages = Math.max(1, Math.ceil(filteredMembers.length / pageSize));
+  const safeMemberPage = Math.min(memberPage, totalMemberPages);
+  const pagedMembers = useMemo(
+    () => filteredMembers.slice((safeMemberPage - 1) * pageSize, safeMemberPage * pageSize),
+    [filteredMembers, safeMemberPage]
+  );
+
   const refreshAll = async () => {
     if (!authToken || !isStaffAccess) return;
     setLoadingData(true);
+    setDataLoadError('');
     try {
       const [ovRes, memRes, invRes, audRes, ledRes, cmsRes] = await Promise.all([
         fetch('/api/admin/overview', { headers: authHeaders }),
@@ -266,7 +291,14 @@ export function AdminConsole({
         fetch('/api/admin/other-ledger', { headers: authHeaders }),
         fetch('/api/public/site-content'),
       ]);
-      if (ovRes.ok) setOverview(await ovRes.json());
+      if (ovRes.ok) {
+        setOverview(await ovRes.json());
+      } else {
+        const errBody = await ovRes.json().catch(() => ({}));
+        setDataLoadError(
+          errBody.error || `ড্যাশবোর্ড ডেটা লোড হয়নি (HTTP ${ovRes.status})। অনুগ্রহ করে পুনরায় লগইন করুন।`
+        );
+      }
       if (memRes.ok) setMembers(await memRes.json());
       if (invRes.ok) setInvestors(await invRes.json());
       if (audRes.ok) setAuditLogs(await audRes.json());
@@ -281,6 +313,8 @@ export function AdminConsole({
         if (uRes.ok) setTeamUsers(await uRes.json());
         if (itRes.ok) setItInfo(await itRes.json());
       }
+    } catch {
+      setDataLoadError('সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি।');
     } finally {
       setLoadingData(false);
     }
@@ -833,29 +867,6 @@ export function AdminConsole({
     reader.readAsDataURL(file);
   };
 
-  const filteredMembers = useMemo(() => {
-    const q = memberSearch.trim().toLowerCase();
-    return members.filter((m) => {
-      const matchesSearch =
-        !q ||
-        m.name.toLowerCase().includes(q) ||
-        m.member_no.toLowerCase().includes(q) ||
-        m.phone.includes(memberSearch.trim()) ||
-        (m.address || '').toLowerCase().includes(q) ||
-        (m.loans || []).some((l) => l.loan_code.toLowerCase().includes(q));
-      const matchesFilter = memberFilter === 'all' || m.status === memberFilter;
-      return matchesSearch && matchesFilter;
-    });
-  }, [members, memberSearch, memberFilter]);
-
-  const pageSize = 25;
-  const totalMemberPages = Math.max(1, Math.ceil(filteredMembers.length / pageSize));
-  const safeMemberPage = Math.min(memberPage, totalMemberPages);
-  const pagedMembers = useMemo(
-    () => filteredMembers.slice((safeMemberPage - 1) * pageSize, safeMemberPage * pageSize),
-    [filteredMembers, safeMemberPage]
-  );
-
   const pendingPayments = (overview?.pendingRequests || []).filter((p) => p.status === 'pending');
 
   const navItems: Array<{
@@ -1008,6 +1019,27 @@ export function AdminConsole({
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+          {dataLoadError && (
+            <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-red-800">
+              <span>{dataLoadError}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={refreshAll}
+                  className="px-3 py-1.5 bg-white border border-red-200 rounded-lg font-semibold hover:bg-red-100"
+                >
+                  পুনরায় চেষ্টা করুন
+                </button>
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="px-3 py-1.5 bg-red-700 text-white rounded-lg font-semibold hover:bg-red-800"
+                >
+                  পুনরায় সাইন-ইন
+                </button>
+              </div>
+            </div>
+          )}
           {loadingData && !overview ? (
             <div className="p-10 text-center text-sm text-slate-500">তথ্য লোড হচ্ছে...</div>
           ) : null}

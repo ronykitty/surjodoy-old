@@ -18,7 +18,18 @@ import {
 } from './db.ts';
 import { DEFAULT_SITE_CONTENT, type SiteContent } from './siteContent.ts';
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET =
+  process.env.SESSION_SECRET ||
+  crypto
+    .createHash('sha256')
+    .update(
+      process.env.POSTGRES_URL ||
+        process.env.DATABASE_URL ||
+        process.env.VITE_SUPABASE_URL ||
+        process.env.VERCEL_PROJECT_ID ||
+        process.cwd()
+    )
+    .digest('hex');
 const SUPERADMIN_EMAIL = 'burhanuddinrony@gmail.com';
 
 interface SessionPayload {

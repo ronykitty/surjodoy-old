@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { formatBDT, toBanglaDigits } from '../lib/bijoy';
-import { InvestorRecord } from '../types';
+import { FounderSavingRow, InvestorRecord } from '../types';
 
 interface CashflowPoint {
   month: string;
@@ -13,7 +13,10 @@ export function CashflowChart({ data }: { data: CashflowPoint[] }) {
   const safeData = data.length > 0 ? data : [{ month: 'চলতি মাস', collected: 0, disbursed: 0 }];
   const maxVal = Math.max(10000, ...safeData.flatMap((d) => [d.collected, d.disbursed]));
 
-  // Smooth cumulative or net collection curve normalized cleanly inside chart height
+  const totalCollectedPeriod = safeData.reduce((s, d) => s + Number(d.collected || 0), 0);
+  const totalDisbursedPeriod = safeData.reduce((s, d) => s + Number(d.disbursed || 0), 0);
+  const netPeriod = totalCollectedPeriod - totalDisbursedPeriod;
+
   const chartW = 600;
   const chartH = 180;
   const stepX = safeData.length > 1 ? chartW / safeData.length : chartW;
@@ -24,13 +27,11 @@ export function CashflowChart({ data }: { data: CashflowPoint[] }) {
   });
   const polylinePts = curvePoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
   const areaPts =
-    curvePoints.length > 0
-      ? `0,${chartH} ${polylinePts} ${chartW},${chartH}`
-      : '';
+    curvePoints.length > 0 ? `0,${chartH} ${polylinePts} ${chartW},${chartH}` : '';
 
   return (
     <div className="w-full">
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+      <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
         <div>
           <h3 className="text-base font-bold text-slate-900">মাসিক ঋণ বিতরণ ও কিস্তি আদায় প্রবাহ</h3>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -53,6 +54,29 @@ export function CashflowChart({ data }: { data: CashflowPoint[] }) {
         </div>
       </div>
 
+      {/* Period Micro-Summary Strip */}
+      <div className="grid grid-cols-3 gap-2 mb-3 p-2.5 bg-slate-50 border border-slate-200/80 rounded-lg text-[11px]">
+        <div>
+          <span className="text-slate-500 block">প্রদর্শিত আদায়</span>
+          <span className="font-mono tabular-nums font-bold text-[#0B5D38]">{formatBDT(totalCollectedPeriod)}</span>
+        </div>
+        <div>
+          <span className="text-slate-500 block">প্রদর্শিত বিতরণ</span>
+          <span className="font-mono tabular-nums font-bold text-[#F58220]">{formatBDT(totalDisbursedPeriod)}</span>
+        </div>
+        <div>
+          <span className="text-slate-500 block">নিট প্রবাহ (আদায় − বিতরণ)</span>
+          <span
+            className={`font-mono tabular-nums font-bold ${
+              netPeriod >= 0 ? 'text-sky-700' : 'text-red-700'
+            }`}
+          >
+            {netPeriod >= 0 ? '+' : '-'}
+            {formatBDT(Math.abs(netPeriod))}
+          </span>
+        </div>
+      </div>
+
       <div className="relative h-60 flex items-end gap-2 sm:gap-3 pt-8 pb-2 pl-16 border-b border-slate-200">
         {[0.25, 0.5, 0.75, 1].map((ratio) => (
           <div
@@ -66,7 +90,6 @@ export function CashflowChart({ data }: { data: CashflowPoint[] }) {
           </div>
         ))}
 
-        {/* Smooth SVG Area + Trend Line Overlay */}
         {safeData.length > 1 && (
           <svg
             viewBox={`0 0 ${chartW} ${chartH}`}
@@ -309,21 +332,31 @@ export function FundUtilizationChart({
     { label: 'মুনাফাসহ মোট প্রদেয় পাওনা', amount: totalPayable, color: 'bg-slate-500', note: '২০% সার্ভিস চার্জসহ' },
     { label: 'মোট কিস্তি আদায়', amount: totalCollected, color: 'bg-[#0B5D38]', note: `${toBanglaDigits(recoveryPct)}% আদায়` },
     { label: 'মাঠে অবশিষ্ট বকেয়া (DUE)', amount: totalDue, color: 'bg-[#F58220]', note: 'প্রাপ্য কিস্তি' },
-    { label: 'হাতে নগদ স্থিতি', amount: currentBalance, color: 'bg-emerald-600', note: 'বর্তমান ব্যালেন্স' },
+    {
+      label: 'হাতে নগদ স্থিতি',
+      amount: currentBalance,
+      color: currentBalance >= 0 ? 'bg-emerald-600' : 'bg-red-600',
+      note: currentBalance >= 0 ? 'বর্তমান ব্যালেন্স' : 'ঘাটতি / সমন্বয় প্রয়োজন',
+    },
   ];
 
   return (
     <div className="space-y-3">
       {rows.map((row) => {
-        const pct = Math.max(2, Math.min(100, Math.round((Math.max(0, row.amount) / maxVal) * 100)));
+        const pct = Math.max(2, Math.min(100, Math.round((Math.abs(row.amount) / maxVal) * 100)));
         return (
           <div key={row.label} className="space-y-1">
             <div className="flex items-center justify-between gap-2 text-xs">
               <div className="text-slate-700 font-medium truncate">
                 {row.label} <span className="text-[10px] text-slate-400">· {row.note}</span>
               </div>
-              <div className="font-mono tabular-nums font-bold text-slate-900 shrink-0">
-                {formatBDT(row.amount)}
+              <div
+                className={`font-mono tabular-nums font-bold shrink-0 ${
+                  row.amount < 0 ? 'text-red-700' : 'text-slate-900'
+                }`}
+              >
+                {row.amount < 0 ? '-' : ''}
+                {formatBDT(Math.abs(row.amount))}
               </div>
             </div>
             <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
@@ -384,6 +417,257 @@ export function FounderCapitalBarChart({ investors }: { investors: InvestorRecor
           <span className="w-2.5 h-2.5 rounded-sm bg-[#F58220]" />
           মাসিক সঞ্চয়
         </span>
+      </div>
+    </div>
+  );
+}
+
+const METHOD_META: Record<string, { label: string; color: string }> = {
+  cash: { label: 'নগদ (Cash)', color: 'bg-[#0B5D38]' },
+  bkash: { label: 'বিকাশ (bKash)', color: 'bg-pink-600' },
+  nagad: { label: 'নগদ (Nagad)', color: 'bg-[#F58220]' },
+  rocket: { label: 'রকেট (Rocket)', color: 'bg-purple-600' },
+  bank: { label: 'ব্যাংক ট্রান্সফার', color: 'bg-sky-600' },
+  bangla_qr: { label: 'বাংলা QR', color: 'bg-emerald-500' },
+};
+
+export function PaymentMethodAndLedgerChart({
+  paymentMethodStats,
+  otherLedgerMonthlySeries,
+}: {
+  paymentMethodStats: Array<{ method: string; count: number; total: number }>;
+  otherLedgerMonthlySeries: Array<{ month: string; income: number; expense: number }>;
+}) {
+  const [hoverLedgerIdx, setHoverLedgerIdx] = useState<number | null>(null);
+  const totalMethodAmount = Math.max(
+    1,
+    paymentMethodStats.reduce((s, m) => s + Number(m.total || 0), 0)
+  );
+  const safeLedger =
+    otherLedgerMonthlySeries.length > 0
+      ? otherLedgerMonthlySeries
+      : [{ month: 'চলতি মাস', income: 0, expense: 0 }];
+  const maxLedgerVal = Math.max(1000, ...safeLedger.flatMap((d) => [d.income, d.expense]));
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      {/* Payment Method Breakdown */}
+      <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">কিস্তি আদায় মাধ্যম বিশ্লেষণ</h3>
+          <p className="text-xs text-slate-500 mt-0.5">নগদ বনাম মোবাইল ব্যাংকিং ও ব্যাংক মাধ্যমে আদায়</p>
+        </div>
+
+        {paymentMethodStats.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-400">এখনো কোনো রসিদ রেকর্ড নেই।</div>
+        ) : (
+          <div className="space-y-3">
+            {paymentMethodStats.map((pm) => {
+              const meta = METHOD_META[pm.method] || { label: pm.method.toUpperCase(), color: 'bg-slate-700' };
+              const pct = Math.max(1, Math.round((pm.total / totalMethodAmount) * 100));
+              return (
+                <div key={pm.method} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-700">
+                      {meta.label}{' '}
+                      <span className="text-[11px] font-mono text-slate-400">({toBanglaDigits(pm.count)}টি)</span>
+                    </span>
+                    <span className="font-mono tabular-nums font-bold text-slate-900">
+                      {formatBDT(pm.total)} <span className="text-[10px] text-slate-500">({toBanglaDigits(pct)}%)</span>
+                    </span>
+                  </div>
+                  <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+                    <div className={`h-full rounded-full ${meta.color}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Other Income vs Expense Monthly Dynamic Chart */}
+      <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">মাসভিত্তিক অন্যান্য আয় ও ব্যয় বিশ্লেষণ</h3>
+            <p className="text-xs text-slate-500 mt-0.5">সর্বশেষ {toBanglaDigits(safeLedger.length)} মাসের আয়-ব্যয় খাতা</p>
+          </div>
+          <div className="flex items-center gap-3 text-[11px] font-medium text-slate-600">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm bg-[#0B5D38]" />
+              অন্যান্য আয়
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-sm bg-red-500" />
+              অন্যান্য ব্যয়
+            </span>
+          </div>
+        </div>
+
+        <div className="relative h-44 flex items-end gap-1.5 sm:gap-2 pt-6 pb-1 pl-12 border-b border-slate-200">
+          {[0.5, 1].map((ratio) => (
+            <div
+              key={ratio}
+              className="absolute left-0 right-0 border-t border-dashed border-slate-200 pointer-events-none flex items-center"
+              style={{ bottom: `${ratio * 136 + 4}px` }}
+            >
+              <span className="text-[10px] font-mono tabular-nums text-slate-400 bg-white pr-1.5 w-12 text-right">
+                {formatBDT(Math.round(maxLedgerVal * ratio))}
+              </span>
+            </div>
+          ))}
+
+          {safeLedger.map((item, idx) => {
+            const incH = item.income > 0 ? Math.max(6, Math.round((item.income / maxLedgerVal) * 136)) : 2;
+            const expH = item.expense > 0 ? Math.max(6, Math.round((item.expense / maxLedgerVal) * 136)) : 2;
+            const net = item.income - item.expense;
+            const isHovered = hoverLedgerIdx === idx;
+            return (
+              <div
+                key={`${item.month}-${idx}`}
+                onMouseEnter={() => setHoverLedgerIdx(idx)}
+                onMouseLeave={() => setHoverLedgerIdx(null)}
+                className="relative flex-1 flex items-end justify-center gap-0.5 h-full cursor-pointer"
+              >
+                {isHovered && (
+                  <div className="absolute -top-6 z-30 bg-slate-900 text-white text-[11px] rounded-lg px-2.5 py-1.5 shadow-lg whitespace-nowrap pointer-events-none">
+                    <div className="font-semibold text-slate-200 mb-0.5">{item.month}</div>
+                    <div className="font-mono text-emerald-300">আয়: {formatBDT(item.income)}</div>
+                    <div className="font-mono text-red-300">ব্যয়: {formatBDT(item.expense)}</div>
+                    <div className="font-mono text-sky-300 border-t border-slate-700 mt-0.5 pt-0.5">
+                      নিট: {net >= 0 ? '+' : '-'}
+                      {formatBDT(Math.abs(net))}
+                    </div>
+                  </div>
+                )}
+                <div
+                  className={`w-2 sm:w-3 rounded-t transition-colors ${
+                    isHovered ? 'bg-[#074227]' : 'bg-[#0B5D38]'
+                  }`}
+                  style={{ height: `${incH}px` }}
+                />
+                <div
+                  className={`w-2 sm:w-3 rounded-t transition-colors ${
+                    isHovered ? 'bg-red-700' : 'bg-red-500'
+                  }`}
+                  style={{ height: `${expH}px` }}
+                />
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex items-center justify-between gap-1 pl-12 pt-2">
+          {safeLedger.map((item, idx) => (
+            <div
+              key={`${item.month}-lbl-${idx}`}
+              className={`flex-1 text-center text-[10px] truncate ${
+                hoverLedgerIdx === idx ? 'font-bold text-slate-900' : 'text-slate-500'
+              }`}
+            >
+              {item.month}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function FounderMonthlySavingsChart({ rows }: { rows: FounderSavingRow[] }) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const recentRows = rows.slice(-14);
+  if (recentRows.length === 0) {
+    return null;
+  }
+
+  const series = recentRows.map((r) => ({
+    month: r.month,
+    total:
+      Number(r.faysal || 0) +
+      Number(r.noman || 0) +
+      Number(r.tajul || 0) +
+      Number(r.ikbal || 0) +
+      Number(r.mikail || 0),
+  }));
+  const maxVal = Math.max(5000, ...series.map((s) => s.total));
+  const totalSavedAllMonths = rows.reduce(
+    (sum, r) =>
+      sum +
+      Number(r.faysal || 0) +
+      Number(r.noman || 0) +
+      Number(r.tajul || 0) +
+      Number(r.ikbal || 0) +
+      Number(r.mikail || 0),
+    0
+  );
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">মাসভিত্তিক উদ্যোক্তা সঞ্চয় সংগ্রহ ধারা</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            প্রতি মাসে ৫ জন উদ্যোক্তার সম্মিলিত মাসিক সঞ্চয় জমা ({toBanglaDigits(rows.length)} মাস)
+          </p>
+        </div>
+        <div className="text-right">
+          <div className="text-[11px] text-slate-500">সর্বমোট মাসিক সঞ্চয়</div>
+          <div className="text-base font-bold font-mono tabular-nums text-[#0B5D38]">
+            {formatBDT(totalSavedAllMonths)}
+          </div>
+        </div>
+      </div>
+
+      <div className="relative h-36 flex items-end gap-1.5 sm:gap-2 pt-5 pb-1 pl-12 border-b border-slate-200">
+        {[0.5, 1].map((ratio) => (
+          <div
+            key={ratio}
+            className="absolute left-0 right-0 border-t border-dashed border-slate-200 pointer-events-none flex items-center"
+            style={{ bottom: `${ratio * 108 + 4}px` }}
+          >
+            <span className="text-[10px] font-mono tabular-nums text-slate-400 bg-white pr-1.5 w-12 text-right">
+              {formatBDT(Math.round(maxVal * ratio))}
+            </span>
+          </div>
+        ))}
+        {series.map((pt, idx) => {
+          const h = pt.total > 0 ? Math.max(6, Math.round((pt.total / maxVal) * 108)) : 3;
+          const isHovered = hoverIdx === idx;
+          return (
+            <div
+              key={`${pt.month}-${idx}`}
+              onMouseEnter={() => setHoverIdx(idx)}
+              onMouseLeave={() => setHoverIdx(null)}
+              className="relative flex-1 flex items-end justify-center h-full cursor-pointer"
+            >
+              {isHovered && (
+                <div className="absolute -top-5 z-30 bg-slate-900 text-white text-[11px] rounded-md px-2 py-1 shadow-lg whitespace-nowrap pointer-events-none">
+                  <span className="text-slate-300">{pt.month}:</span>{' '}
+                  <strong className="font-mono text-emerald-300">{formatBDT(pt.total)}</strong>
+                </div>
+              )}
+              <div
+                className={`w-full max-w-[26px] rounded-t transition-colors ${
+                  isHovered ? 'bg-[#074227]' : 'bg-[#0B5D38]'
+                }`}
+                style={{ height: `${h}px` }}
+              />
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex items-center justify-between gap-1 pl-12 pt-2">
+        {series.map((pt, idx) => (
+          <div
+            key={`${pt.month}-lbl-${idx}`}
+            className={`flex-1 text-center text-[10px] truncate ${
+              hoverIdx === idx ? 'font-bold text-slate-900' : 'text-slate-500'
+            }`}
+          >
+            {pt.month}
+          </div>
+        ))}
       </div>
     </div>
   );

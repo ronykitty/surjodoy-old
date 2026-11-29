@@ -55,7 +55,14 @@ import {
   TeamUserRecord,
 } from '../types';
 import { AvatarImg } from './AvatarImg';
-import { CashflowChart, FounderCapitalBarChart, FundUtilizationChart, PortfolioDonutChart } from './Charts';
+import {
+  CashflowChart,
+  FounderCapitalBarChart,
+  FounderMonthlySavingsChart,
+  FundUtilizationChart,
+  PaymentMethodAndLedgerChart,
+  PortfolioDonutChart,
+} from './Charts';
 import { PaidDueSeal, SurjodoyAutoSeal } from './OfficialSeal';
 import { PrintModal, PrintableReceiptData } from './PrintModal';
 
@@ -76,6 +83,7 @@ interface AdminConsoleProps {
   authUser: AuthUser | null;
   authToken: string | null;
   onAuthSuccess: (token: string, user: AuthUser) => void;
+  onUserUpdated?: (patch: Partial<AuthUser>) => void;
   onLogout: () => void;
   onBackHome: () => void;
   onOpenInvestorPortal: () => void;
@@ -85,6 +93,7 @@ export function AdminConsole({
   authUser,
   authToken,
   onAuthSuccess,
+  onUserUpdated,
   onLogout,
   onBackHome,
   onOpenInvestorPortal,
@@ -99,6 +108,8 @@ export function AdminConsole({
   // Workspace State
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [dashPeriod, setDashPeriod] = useState<'all' | 'month' | '7d' | 'today'>('all');
+  const [showCashAudit, setShowCashAudit] = useState(false);
+  const [globalActionMsg, setGlobalActionMsg] = useState('');
   const [reportFilter, setReportFilter] = useState<
     'all' | 'active' | 'due' | 'closed' | 'founders' | 'ledger' | 'collectors'
   >('all');
@@ -121,6 +132,8 @@ export function AdminConsole({
       diff: number;
     }>;
     collectorStats?: Array<{ collector: string; installmentCount: number; totalCollected: number }>;
+    paymentMethodStats?: Array<{ method: string; count: number; total: number }>;
+    otherLedgerMonthlySeries?: Array<{ month: string; income: number; expense: number }>;
     recentInstallments: InstallmentRecord[];
     pendingRequests: PaymentRequestRecord[];
     monthlySeries: Array<{ month: string; collected: number; disbursed: number }>;
@@ -288,6 +301,13 @@ export function AdminConsole({
     amount: '',
     note: '',
   });
+  const [inlineInvTx, setInlineInvTx] = useState({
+    txType: 'savings' as 'deposit' | 'savings' | 'profit' | 'withdrawal',
+    amount: '2000',
+    note: 'মাসিক সঞ্চয় জমা',
+  });
+  const [modalError, setModalError] = useState('');
+  const [submittingAction, setSubmittingAction] = useState(false);
 
   // Bijoy / PDF Import State
   const [importRawText, setImportRawText] = useState('');
@@ -452,13 +472,14 @@ export function AdminConsole({
     setLoadingData(true);
     setDataLoadError('');
     try {
+      const fetchOpts: RequestInit = { headers: authHeaders, cache: 'no-store' };
       const [ovRes, memRes, invRes, audRes, ledRes, cmsRes] = await Promise.all([
-        fetch('/api/admin/overview', { headers: authHeaders }),
-        fetch('/api/admin/members', { headers: authHeaders }),
-        fetch('/api/admin/investors', { headers: authHeaders }),
-        fetch('/api/admin/audit-logs', { headers: authHeaders }),
-        fetch('/api/admin/other-ledger', { headers: authHeaders }),
-        fetch('/api/public/site-content'),
+        fetch('/api/admin/overview', fetchOpts),
+        fetch('/api/admin/members', fetchOpts),
+        fetch('/api/admin/investors', fetchOpts),
+        fetch('/api/admin/audit-logs', fetchOpts),
+        fetch('/api/admin/other-ledger', fetchOpts),
+        fetch('/api/public/site-content', { cache: 'no-store' }),
       ]);
       if (ovRes.ok) {
         setOverview(await ovRes.json());
@@ -471,23 +492,23 @@ export function AdminConsole({
       if (memRes.ok) {
         const memData: MemberRecord[] = await memRes.json();
         setMembers(memData);
-        setDetailMember((prev) => (prev ? memData.find((x) => x.id === prev.id) || prev : null));
+        setDetailMember((prev) => (prev ? memData.find((x) => Number(x.id) === Number(prev.id)) || prev : null));
       }
       if (invRes.ok) {
         const invData: InvestorRecord[] = await invRes.json();
         setInvestors(invData);
-        setDetailInvestor((prev) => (prev ? invData.find((x) => x.id === prev.id) || prev : null));
+        setDetailInvestor((prev) => (prev ? invData.find((x) => Number(x.id) === Number(prev.id)) || prev : null));
       }
       if (audRes.ok) setAuditLogs(await audRes.json());
       if (ledRes.ok) setOtherLedger(await ledRes.json());
       if (cmsRes.ok) setCmsContent(await cmsRes.json());
 
       if (isAdminAccess) {
-        const uRes = await fetch('/api/admin/users', { headers: authHeaders });
+        const uRes = await fetch('/api/admin/users', fetchOpts);
         if (uRes.ok) setTeamUsers(await uRes.json());
       }
       if (isSuperadmin) {
-        const itRes = await fetch('/api/superadmin/it-info', { headers: authHeaders });
+        const itRes = await fetch('/api/superadmin/it-info', fetchOpts);
         if (itRes.ok) setItInfo(await itRes.json());
       }
     } catch {
@@ -623,123 +644,171 @@ export function AdminConsole({
   // Action Handlers inside Admin Console
   const handleCreateMember = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/admin/members', {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        memberNo: newMember.memberNo,
-        name: newMember.name,
-        fatherOrHusband: newMember.fatherOrHusband,
-        phone: newMember.phone,
-        nid: newMember.nid,
-        address: newMember.address,
-        occupation: newMember.occupation,
-        photoUrl: newMember.photoUrl,
-        initialLoan: Number(newMember.principalAmount) > 0
-          ? {
-              principalAmount: Number(newMember.principalAmount),
-              interestRate: Number(newMember.interestRate),
-              totalInstallments: Number(newMember.totalInstallments),
-              frequency: newMember.frequency,
-              purpose: newMember.purpose,
-              guarantorName: newMember.guarantorName,
-              guarantorPhone: newMember.guarantorPhone,
-            }
-          : undefined,
-      }),
-    });
-    if (res.ok) {
-      setAddMemberOpen(false);
-      setNewMember({
-        memberNo: '',
-        name: '',
-        fatherOrHusband: '',
-        phone: '',
-        nid: '',
-        address: '',
-        occupation: '',
-        photoUrl: '',
-        principalAmount: '30000',
-        interestRate: '20',
-        totalInstallments: '12',
-        frequency: 'monthly',
-        purpose: 'ক্ষুদ্র ব্যবসা মূলধন',
-        guarantorName: '',
-        guarantorPhone: '',
+    setModalError('');
+    setSubmittingAction(true);
+    try {
+      const res = await fetch('/api/admin/members', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          memberNo: newMember.memberNo,
+          name: newMember.name,
+          fatherOrHusband: newMember.fatherOrHusband,
+          phone: newMember.phone,
+          nid: newMember.nid,
+          address: newMember.address,
+          occupation: newMember.occupation,
+          photoUrl: newMember.photoUrl,
+          initialLoan:
+            Number(newMember.principalAmount) > 0
+              ? {
+                  principalAmount: Number(newMember.principalAmount),
+                  interestRate: Number(newMember.interestRate),
+                  totalInstallments: Number(newMember.totalInstallments),
+                  frequency: newMember.frequency,
+                  purpose: newMember.purpose,
+                  guarantorName: newMember.guarantorName,
+                  guarantorPhone: newMember.guarantorPhone,
+                }
+              : undefined,
+        }),
       });
-      refreshAll();
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const createdName = newMember.name;
+        const principalNum = Number(newMember.principalAmount || 0);
+        setAddMemberOpen(false);
+        setNewMember({
+          memberNo: '',
+          name: '',
+          fatherOrHusband: '',
+          phone: '',
+          nid: '',
+          address: '',
+          occupation: '',
+          photoUrl: '',
+          principalAmount: '30000',
+          interestRate: '20',
+          totalInstallments: '12',
+          frequency: 'monthly',
+          purpose: 'ক্ষুদ্র ব্যবসা মূলধন',
+          guarantorName: '',
+          guarantorPhone: '',
+        });
+        await refreshAll();
+        setGlobalActionMsg(
+          `নতুন গ্রাহক ${createdName} (${data.memberNo || ''}) সংরক্ষিত হয়েছে${
+            principalNum > 0
+              ? ` ও ${formatBDT(principalNum)} ঋণ বিতরণ অনুযায়ী হাতে নগদ ব্যালেন্স সমন্বিত হয়েছে।`
+              : '।'
+          }`
+        );
+      } else {
+        setModalError(data.error || 'গ্রাহক সংরক্ষণ করা যায়নি।');
+      }
+    } catch {
+      setModalError('সার্ভারের সাথে সংযোগ বিচ্ছিন্ন।');
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
   const handleCollectInstallment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!collectTarget) return;
-    const res = await fetch('/api/admin/installments', {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        loanId: collectTarget.loan.id,
-        amount: Number(collectAmount),
-        paymentMethod: collectMethod,
-        trxId: collectTrxId,
-        notes: collectNotes,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      const target = collectTarget;
-      setCollectTarget(null);
-      await refreshAll();
-      setPrintData({
-        member: target.member,
-        loan: {
-          ...target.loan,
-          paid_amount: data.paidAmount,
-          paid_installments: data.installmentNo,
-        },
-        installment: {
-          receipt_no: data.receiptNo,
-          installment_no: data.installmentNo,
+    setModalError('');
+    setSubmittingAction(true);
+    try {
+      const res = await fetch('/api/admin/installments', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          loanId: collectTarget.loan.id,
           amount: Number(collectAmount),
-          paid_at: new Date().toISOString(),
-          payment_method: collectMethod,
-          trx_id: collectTrxId,
-          collected_by: authUser.fullName,
-        },
+          paymentMethod: collectMethod,
+          trxId: collectTrxId,
+          notes: collectNotes,
+        }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const target = collectTarget;
+        const amtNum = Number(collectAmount);
+        setCollectTarget(null);
+        await refreshAll();
+        setGlobalActionMsg(
+          `${target.member.name} (${target.loan.loan_code}) এর ${formatBDT(amtNum)} কিস্তি আদায় ও নগদ ব্যালেন্স সমন্বিত হয়েছে।`
+        );
+        setPrintData({
+          member: target.member,
+          loan: {
+            ...target.loan,
+            paid_amount: data.paidAmount,
+            paid_installments: data.installmentNo,
+          },
+          installment: {
+            receipt_no: data.receiptNo,
+            installment_no: data.installmentNo,
+            amount: amtNum,
+            paid_at: new Date().toISOString(),
+            payment_method: collectMethod,
+            trx_id: collectTrxId,
+            collected_by: authUser.fullName,
+          },
+        });
+      } else {
+        setModalError(data.error || 'কিস্তি জমা করা যায়নি।');
+      }
+    } catch {
+      setModalError('সার্ভারের সাথে সংযোগ বিচ্ছিন্ন।');
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
   const handleIssueLoan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!issueLoanMember) return;
-    const res = await fetch(`/api/admin/members/${issueLoanMember.id}/loans`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        principalAmount: Number(newLoanForm.principalAmount),
-        interestRate: Number(newLoanForm.interestRate),
-        totalInstallments: Number(newLoanForm.totalInstallments),
-        frequency: newLoanForm.frequency,
-        purpose: newLoanForm.purpose,
-        guarantorName: newLoanForm.guarantorName,
-        guarantorPhone: newLoanForm.guarantorPhone,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      setIssueLoanMember(null);
-      setNewLoanForm({
-        principalAmount: '30000',
-        interestRate: '20',
-        totalInstallments: '12',
-        frequency: 'monthly',
-        purpose: 'পুনরায় ব্যবসায়িক মূলধন',
-        guarantorName: '',
-        guarantorPhone: '',
+    setModalError('');
+    setSubmittingAction(true);
+    try {
+      const res = await fetch(`/api/admin/members/${issueLoanMember.id}/loans`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          principalAmount: Number(newLoanForm.principalAmount),
+          interestRate: Number(newLoanForm.interestRate),
+          totalInstallments: Number(newLoanForm.totalInstallments),
+          frequency: newLoanForm.frequency,
+          purpose: newLoanForm.purpose,
+          guarantorName: newLoanForm.guarantorName,
+          guarantorPhone: newLoanForm.guarantorPhone,
+        }),
       });
-      setProfileActionMsg(`নতুন ঋণ ${data.loanCode || ''} সফলভাবে ইস্যু হয়েছে।`);
-      refreshAll();
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const mName = issueLoanMember.name;
+        const pAmt = Number(newLoanForm.principalAmount || 0);
+        setIssueLoanMember(null);
+        setNewLoanForm({
+          principalAmount: '30000',
+          interestRate: '20',
+          totalInstallments: '12',
+          frequency: 'monthly',
+          purpose: 'পুনরায় ব্যবসায়িক মূলধন',
+          guarantorName: '',
+          guarantorPhone: '',
+        });
+        await refreshAll();
+        setProfileActionMsg(`নতুন ঋণ ${data.loanCode || ''} (${formatBDT(pAmt)}) সফলভাবে ইস্যু হয়েছে।`);
+        setGlobalActionMsg(`${mName} এর নামে নতুন ঋণ ${data.loanCode || ''} ইস্যু ও নগদ ব্যালেন্স সমন্বিত হয়েছে।`);
+      } else {
+        setModalError(data.error || 'ঋণ ইস্যু করা যায়নি।');
+      }
+    } catch {
+      setModalError('সার্ভারের সাথে সংযোগ বিচ্ছিন্ন।');
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
@@ -747,18 +816,23 @@ export function AdminConsole({
     e.preventDefault();
     if (!detailMember) return;
     setProfileActionMsg('');
-    const res = await fetch(`/api/admin/members/${detailMember.id}`, {
-      method: 'PATCH',
-      headers: authHeaders,
-      body: JSON.stringify(editMemberForm),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      setEditingMemberProfile(false);
-      setProfileActionMsg('গ্রাহকের প্রোফাইল ও ছবি সংরক্ষিত হয়েছে।');
-      refreshAll();
-    } else {
-      setProfileActionMsg(data.error || 'তথ্য সংরক্ষণ করা যায়নি।');
+    setSubmittingAction(true);
+    try {
+      const res = await fetch(`/api/admin/members/${detailMember.id}`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify(editMemberForm),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setEditingMemberProfile(false);
+        await refreshAll();
+        setProfileActionMsg('গ্রাহকের প্রোফাইল ও ছবি সংরক্ষিত হয়েছে।');
+      } else {
+        setProfileActionMsg(data.error || 'তথ্য সংরক্ষণ করা যায়নি।');
+      }
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
@@ -773,8 +847,8 @@ export function AdminConsole({
         body: JSON.stringify({ photoUrl: compressed }),
       });
       if (res.ok) {
+        await refreshAll();
         setProfileActionMsg('গ্রাহকের প্রোফাইল ছবি সফলভাবে আপডেট হয়েছে।');
-        refreshAll();
       } else {
         setProfileActionMsg('ছবি আপলোড করা যায়নি।');
       }
@@ -811,8 +885,8 @@ export function AdminConsole({
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
+      await refreshAll();
       setProfileActionMsg(`কিস্তির যোগফল (৳${toBanglaDigits(data.paidAmount || 0)}) অনুযায়ী ঋণের হিসাব সমন্বয় হয়েছে।`);
-      refreshAll();
     } else {
       setProfileActionMsg(data.error || 'সমন্বয় করা যায়নি।');
     }
@@ -825,49 +899,63 @@ export function AdminConsole({
       body: JSON.stringify({ decision }),
     });
     if (res.ok) {
-      refreshAll();
+      await refreshAll();
+      setGlobalActionMsg(decision === 'approved' ? 'অনলাইন পেমেন্ট অনুমোদিত ও ব্যালেন্স সমন্বিত হয়েছে।' : 'পেমেন্ট অনুরোধ বাতিল হয়েছে।');
     }
   };
 
   const handleCreateInvestor = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/admin/investors', {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        fullName: newInv.fullName,
-        username: newInv.username || undefined,
-        password: newInv.password || undefined,
-        phone: newInv.phone,
-        email: newInv.email,
-        photoUrl: newInv.photoUrl || undefined,
-        investedAmount: Number(newInv.investedAmount || 0),
-        sharePercent: Number(newInv.sharePercent || 0),
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setAddInvestorOpen(false);
-      setCredentialReveal({
-        title: `${newInv.fullName} — নতুন বিনিয়োগকারী লগইন তথ্য`,
-        username: data.username,
-        password: data.generatedPassword,
+    setModalError('');
+    setSubmittingAction(true);
+    try {
+      const res = await fetch('/api/admin/investors', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          fullName: newInv.fullName,
+          username: newInv.username || undefined,
+          password: newInv.password || undefined,
+          phone: newInv.phone,
+          email: newInv.email,
+          photoUrl: newInv.photoUrl || undefined,
+          investedAmount: Number(newInv.investedAmount || 0),
+          sharePercent: Number(newInv.sharePercent || 0),
+        }),
       });
-      setNewInv({
-        fullName: '',
-        username: '',
-        password: '',
-        phone: '',
-        email: '',
-        photoUrl: '',
-        investedAmount: '',
-        sharePercent: '',
-      });
-      refreshAll();
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const createdFullName = newInv.fullName;
+        setAddInvestorOpen(false);
+        setCredentialReveal({
+          title: `${createdFullName} — নতুন বিনিয়োগকারী লগইন তথ্য`,
+          username: data.username,
+          password: data.generatedPassword,
+        });
+        setNewInv({
+          fullName: '',
+          username: '',
+          password: '',
+          phone: '',
+          email: '',
+          photoUrl: '',
+          investedAmount: '',
+          sharePercent: '',
+        });
+        await refreshAll();
+        setInvActionMsg(`নতুন বিনিয়োগকারী ${createdFullName} যুক্ত ও ব্যালেন্স সমন্বিত হয়েছে।`);
+      } else {
+        setModalError(data.error || 'বিনিয়োগকারী তৈরি করা যায়নি।');
+      }
+    } catch {
+      setModalError('সার্ভারের সাথে সংযোগ বিচ্ছিন্ন।');
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
   const openEditInvestor = (inv: InvestorRecord) => {
+    setModalError('');
     setEditInvestorTarget(inv);
     setEditInvForm({
       fullName: inv.full_name || '',
@@ -882,14 +970,31 @@ export function AdminConsole({
   const handleSaveInvestorProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editInvestorTarget) return;
-    const res = await fetch(`/api/admin/investors/${editInvestorTarget.id}`, {
-      method: 'PATCH',
-      headers: authHeaders,
-      body: JSON.stringify(editInvForm),
-    });
-    if (res.ok) {
-      setEditInvestorTarget(null);
-      refreshAll();
+    setModalError('');
+    setSubmittingAction(true);
+    try {
+      const res = await fetch(`/api/admin/investors/${editInvestorTarget.id}`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify(editInvForm),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const targetUserId = editInvestorTarget.user_id;
+        const savedName = editInvForm.fullName;
+        setEditInvestorTarget(null);
+        await refreshAll();
+        if (targetUserId && Number(targetUserId) === Number(authUser.id)) {
+          onUserUpdated?.({ fullName: savedName, photoUrl: editInvForm.photoUrl });
+        }
+        setInvActionMsg(`${savedName} এর প্রোফাইল তথ্য ও ছবি সফলভাবে হালনাগাদ হয়েছে।`);
+      } else {
+        setModalError(data.error || 'বিনিয়োগকারীর তথ্য সংরক্ষণ করা যায়নি।');
+      }
+    } catch {
+      setModalError('সার্ভারের সাথে সংযোগ বিচ্ছিন্ন।');
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
@@ -903,10 +1008,13 @@ export function AdminConsole({
         body: JSON.stringify({ photoUrl: compressed }),
       });
       if (res.ok) {
-        refreshAll();
+        await refreshAll();
+        setInvActionMsg('বিনিয়োগকারীর প্রোফাইল ছবি সফলভাবে আপডেট হয়েছে।');
+      } else {
+        setInvActionMsg('ছবি আপলোড করা যায়নি।');
       }
     } catch {
-      // Ignore invalid image
+      setInvActionMsg('সঠিক ছবি ফাইল নির্বাচন করুন।');
     }
   };
 
@@ -916,57 +1024,114 @@ export function AdminConsole({
       headers: authHeaders,
       body: JSON.stringify({}),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
       setCredentialReveal({
         title: `${inv.full_name} — নতুন পাসওয়ার্ড`,
         username: data.username,
         password: data.generatedPassword,
       });
-      refreshAll();
+      await refreshAll();
+      setInvActionMsg(`${inv.full_name} এর নতুন পাসওয়ার্ড তৈরি হয়েছে।`);
+    }
+  };
+
+  const submitInvestorTransaction = async (
+    investor: InvestorRecord,
+    txType: 'deposit' | 'savings' | 'profit' | 'withdrawal',
+    amount: number,
+    note: string
+  ): Promise<boolean> => {
+    const res = await fetch(`/api/admin/investors/${investor.id}/transactions`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ txType, amount, note }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      await refreshAll();
+      const typeLabel =
+        txType === 'savings'
+          ? 'মাসিক সঞ্চয় জমা'
+          : txType === 'deposit'
+          ? 'নতুন মূলধন জমা'
+          : txType === 'profit'
+          ? 'লভ্যাংশ বণ্টন'
+          : 'লভ্যাংশ উত্তোলন';
+      setInvActionMsg(`${investor.full_name} এর হিসাবে ${typeLabel} (${formatBDT(amount)}) যুক্ত ও নগদ ব্যালেন্স সমন্বিত হয়েছে।`);
+      return true;
+    } else {
+      setModalError(data.error || 'লেনদেন যুক্ত করা যায়নি।');
+      setInvActionMsg(data.error || 'লেনদেন যুক্ত করা যায়নি।');
+      return false;
     }
   };
 
   const handleInvestorTx = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!invTxTarget) return;
-    const res = await fetch(`/api/admin/investors/${invTxTarget.id}/transactions`, {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        txType: invTxForm.txType,
-        amount: Number(invTxForm.amount),
-        note: invTxForm.note,
-      }),
-    });
-    if (res.ok) {
-      setInvTxTarget(null);
-      setInvTxForm({ txType: 'savings', amount: '', note: '' });
-      setInvActionMsg('বিনিয়োগকারীর লেনদেন সফলভাবে যুক্ত হয়েছে।');
-      refreshAll();
+    setModalError('');
+    setSubmittingAction(true);
+    try {
+      const ok = await submitInvestorTransaction(
+        invTxTarget,
+        invTxForm.txType,
+        Number(invTxForm.amount),
+        invTxForm.note
+      );
+      if (ok) {
+        setInvTxTarget(null);
+        setInvTxForm({ txType: 'savings', amount: '', note: '' });
+      }
+    } finally {
+      setSubmittingAction(false);
+    }
+  };
+
+  const handleInlineInvestorTx = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detailInvestor) return;
+    setSubmittingAction(true);
+    try {
+      const ok = await submitInvestorTransaction(
+        detailInvestor,
+        inlineInvTx.txType,
+        Number(inlineInvTx.amount),
+        inlineInvTx.note
+      );
+      if (ok) {
+        setInlineInvTx({ txType: 'savings', amount: '2000', note: 'মাসিক সঞ্চয় জমা' });
+      }
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
   const handleSaveInvTxEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingInvTx) return;
-    const res = await fetch(`/api/admin/investor-transactions/${editingInvTx.id}`, {
-      method: 'PATCH',
-      headers: authHeaders,
-      body: JSON.stringify({
-        txType: editingInvTx.txType,
-        amount: Number(editingInvTx.amount),
-        note: editingInvTx.note,
-        txDate: editingInvTx.txDate,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      setEditingInvTx(null);
-      setInvActionMsg(data.message || 'লেনদেন সংশোধন ও হিসাব সমন্বয় হয়েছে।');
-      refreshAll();
-    } else {
-      setInvActionMsg(data.error || 'সংশোধন করা যায়নি।');
+    setSubmittingAction(true);
+    try {
+      const res = await fetch(`/api/admin/investor-transactions/${editingInvTx.id}`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify({
+          txType: editingInvTx.txType,
+          amount: Number(editingInvTx.amount),
+          note: editingInvTx.note,
+          txDate: editingInvTx.txDate,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setEditingInvTx(null);
+        await refreshAll();
+        setInvActionMsg(data.message || 'লেনদেন সংশোধন ও নগদ ব্যালেন্স সমন্বয় হয়েছে।');
+      } else {
+        setInvActionMsg(data.error || 'সংশোধন করা যায়নি।');
+      }
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
@@ -978,8 +1143,8 @@ export function AdminConsole({
     const data = await res.json().catch(() => ({}));
     setConfirmDeleteInvTxId(null);
     if (res.ok) {
+      await refreshAll();
       setInvActionMsg(data.message || 'লেনদেনটি বাতিল করে ব্যালেন্স সমন্বয় করা হয়েছে।');
-      refreshAll();
     } else {
       setInvActionMsg(data.error || 'বাতিল করা যায়নি।');
     }
@@ -988,27 +1153,32 @@ export function AdminConsole({
   const handleSaveLoanEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingLoan) return;
-    const res = await fetch(`/api/admin/loans/${editingLoan.id}`, {
-      method: 'PATCH',
-      headers: authHeaders,
-      body: JSON.stringify({
-        principalAmount: Number(editingLoan.principalAmount),
-        interestRate: Number(editingLoan.interestRate),
-        totalInstallments: Number(editingLoan.totalInstallments),
-        frequency: editingLoan.frequency,
-        purpose: editingLoan.purpose,
-        notes: editingLoan.notes,
-        nextDueDate: editingLoan.nextDueDate,
-        status: editingLoan.status,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      setEditingLoan(null);
-      setProfileActionMsg(data.message || 'ঋণের তথ্য সফলভাবে সংশোধন হয়েছে।');
-      refreshAll();
-    } else {
-      setProfileActionMsg(data.error || 'ঋণ সংশোধন করা যায়নি।');
+    setSubmittingAction(true);
+    try {
+      const res = await fetch(`/api/admin/loans/${editingLoan.id}`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify({
+          principalAmount: Number(editingLoan.principalAmount),
+          interestRate: Number(editingLoan.interestRate),
+          totalInstallments: Number(editingLoan.totalInstallments),
+          frequency: editingLoan.frequency,
+          purpose: editingLoan.purpose,
+          notes: editingLoan.notes,
+          nextDueDate: editingLoan.nextDueDate,
+          status: editingLoan.status,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setEditingLoan(null);
+        await refreshAll();
+        setProfileActionMsg(data.message || 'ঋণের তথ্য সফলভাবে সংশোধন ও ব্যালেন্স সমন্বিত হয়েছে।');
+      } else {
+        setProfileActionMsg(data.error || 'ঋণ সংশোধন করা যায়নি।');
+      }
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
@@ -1020,8 +1190,8 @@ export function AdminConsole({
     const data = await res.json().catch(() => ({}));
     setConfirmDeleteLoanId(null);
     if (res.ok) {
-      setProfileActionMsg(data.message || 'ঋণটি স্থায়ীভাবে মুছে ফেলা হয়েছে।');
-      refreshAll();
+      await refreshAll();
+      setProfileActionMsg(data.message || 'ঋণটি স্থায়ীভাবে মুছে ফেলা হয়েছে ও ব্যালেন্স সমন্বিত হয়েছে।');
     } else {
       setProfileActionMsg(data.error || 'ঋণটি মুছে ফেলা যায়নি।');
     }
@@ -1030,23 +1200,28 @@ export function AdminConsole({
   const handleSaveInstallmentEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingInstallment) return;
-    const res = await fetch(`/api/admin/installments/${editingInstallment.id}`, {
-      method: 'PATCH',
-      headers: authHeaders,
-      body: JSON.stringify({
-        amount: Number(editingInstallment.amount),
-        paymentMethod: editingInstallment.paymentMethod,
-        paidAt: editingInstallment.paidAt,
-        notes: editingInstallment.notes,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      setEditingInstallment(null);
-      setProfileActionMsg(data.message || 'কিস্তি সংশোধন করে ঋণের হিসাব সমন্বয় হয়েছে।');
-      refreshAll();
-    } else {
-      setProfileActionMsg(data.error || 'কিস্তি সংশোধন করা যায়নি।');
+    setSubmittingAction(true);
+    try {
+      const res = await fetch(`/api/admin/installments/${editingInstallment.id}`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify({
+          amount: Number(editingInstallment.amount),
+          paymentMethod: editingInstallment.paymentMethod,
+          paidAt: editingInstallment.paidAt,
+          notes: editingInstallment.notes,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setEditingInstallment(null);
+        await refreshAll();
+        setProfileActionMsg(data.message || 'কিস্তি সংশোধন করে ঋণ ও নগদ হিসাব সমন্বয় হয়েছে।');
+      } else {
+        setProfileActionMsg(data.error || 'কিস্তি সংশোধন করা যায়নি।');
+      }
+    } finally {
+      setSubmittingAction(false);
     }
   };
 
@@ -1058,8 +1233,8 @@ export function AdminConsole({
     const data = await res.json().catch(() => ({}));
     setConfirmDeleteInstallmentId(null);
     if (res.ok) {
+      await refreshAll();
       setProfileActionMsg(data.message || 'ভুল কিস্তি এন্ট্রি বাতিল ও ব্যালেন্স সমন্বয় হয়েছে।');
-      refreshAll();
     } else {
       setProfileActionMsg(data.error || 'কিস্তি বাতিল করা যায়নি।');
     }
@@ -1249,10 +1424,13 @@ export function AdminConsole({
         amount: Number(newOtherEntry.amount),
       }),
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
       setNewOtherEntry({ ...newOtherEntry, description: '', amount: '' });
-      setLedgerActionMsg('নতুন আয়/ব্যয় এন্ট্রি যুক্ত হয়েছে।');
-      refreshAll();
+      await refreshAll();
+      setLedgerActionMsg('নতুন আয়/ব্যয় এন্ট্রি যুক্ত ও নগদ ব্যালেন্স সমন্বয় হয়েছে।');
+    } else {
+      setLedgerActionMsg(data.error || 'এন্ট্রি যুক্ত করা যায়নি।');
     }
   };
 
@@ -1271,8 +1449,8 @@ export function AdminConsole({
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       setEditingLedgerRow(null);
-      setLedgerActionMsg(data.message || 'হিসাব সংশোধন করা হয়েছে।');
-      refreshAll();
+      await refreshAll();
+      setLedgerActionMsg(data.message || 'হিসাব সংশোধন ও নগদ ব্যালেন্স সমন্বয় হয়েছে।');
     } else {
       setLedgerActionMsg(data.error || 'সংশোধন করা যায়নি।');
     }
@@ -1286,8 +1464,8 @@ export function AdminConsole({
     const data = await res.json().catch(() => ({}));
     setConfirmDeleteLedgerId(null);
     if (res.ok) {
-      setLedgerActionMsg(data.message || 'ভুল এন্ট্রিটি মুছে ফেলা হয়েছে।');
-      refreshAll();
+      await refreshAll();
+      setLedgerActionMsg(data.message || 'ভুল এন্ট্রিটি মুছে ফেলা হয়েছে ও ব্যালেন্স সমন্বয় হয়েছে।');
     } else {
       setLedgerActionMsg(data.error || 'মুছে ফেলা যায়নি।');
     }
@@ -1317,8 +1495,8 @@ export function AdminConsole({
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setFounderSavingModal(null);
-        setLedgerActionMsg(data.message || 'উদ্যোক্তাদের মাসিক সঞ্চয় সংরক্ষিত হয়েছে।');
-        refreshAll();
+        await refreshAll();
+        setLedgerActionMsg(data.message || 'উদ্যোক্তাদের মাসিক সঞ্চয় সংরক্ষিত ও নগদ ব্যালেন্স সমন্বয় হয়েছে।');
       } else {
         setLedgerActionMsg(data.error || 'সঞ্চয় সংরক্ষণ করা যায়নি।');
       }
@@ -1542,7 +1720,10 @@ export function AdminConsole({
             {canMutate && (
               <button
                 type="button"
-                onClick={() => setAddMemberOpen(true)}
+                onClick={() => {
+                  setModalError('');
+                  setAddMemberOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1574,6 +1755,19 @@ export function AdminConsole({
               </div>
             </div>
           )}
+          {globalActionMsg && (
+            <div className="no-print bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs font-semibold text-[#0B5D38]">
+              <span>{globalActionMsg}</span>
+              <button
+                type="button"
+                onClick={() => setGlobalActionMsg('')}
+                className="p-1 text-emerald-700 hover:text-emerald-950 rounded"
+                aria-label="বার্তা বন্ধ করুন"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           {loadingData && !overview ? (
             <div className="p-10 text-center text-sm text-slate-500">তথ্য লোড হচ্ছে...</div>
           ) : null}
@@ -1585,7 +1779,7 @@ export function AdminConsole({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h1 className="text-xl font-bold text-slate-900">
-                    সূর্যোদয় ক্ষুদ্রঋণ — লাইভ ফিন্যান্স ড্যাশবোর্ড
+                    সূর্যোদয় ক্ষুদ্রঋণ — লাইভ ফাইন্যান্স ড্যাশবোর্ড
                   </h1>
                   <p className="text-xs text-slate-500 mt-0.5">
                     প্রকল্পের মোট পুঁজি, কিস্তি আদায়, মাঠ বকেয়া ও আয়-ব্যয়ের সমন্বিত হিসাব (বন্দর, নারায়ণগঞ্জ)
@@ -1668,8 +1862,21 @@ export function AdminConsole({
                         </button>
                       )}
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-3 pt-3 border-t border-slate-100 flex items-center justify-between font-mono tabular-nums">
-                    <span>হাতে নগদ ব্যালেন্স: {formatBDT(overview.summary.currentBalance || 0)}</span>
+                  <div className="text-[11px] text-slate-500 mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                    <span className="flex items-center gap-1.5">
+                      <span>হাতে নগদ ব্যালেন্স:</span>
+                      <strong className={(overview.summary.currentBalance || 0) < 0 ? 'text-red-700' : 'text-[#0B5D38]'}>
+                        {(overview.summary.currentBalance || 0) < 0 ? '-' : ''}
+                        {formatBDT(Math.abs(overview.summary.currentBalance || 0))}
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={() => setShowCashAudit((v) => !v)}
+                        className="font-sans text-[10px] font-semibold text-sky-700 hover:underline whitespace-nowrap"
+                      >
+                        {showCashAudit ? 'লুকান' : 'হিসাব বিশ্লেষণ'}
+                      </button>
+                    </span>
                     <span>সর্বমোট: {formatBDT(overview.summary.totalCollected)}</span>
                   </div>
                 </div>
@@ -1689,6 +1896,66 @@ export function AdminConsole({
                   </div>
                 </div>
               </div>
+
+              {showCashAudit && (() => {
+                const cap = overview.summary.totalInvestorCapital || 0;
+                const col = overview.summary.totalCollected || 0;
+                const inc = overview.summary.otherIncomeTotal || 0;
+                const disb = overview.summary.totalDisbursed || 0;
+                const exp = overview.summary.otherExpenseTotal || 0;
+                const profW = overview.summary.totalProfitWithdrawn || 0;
+                const cur = overview.summary.currentBalance || 0;
+                const openingAdj = cur - (cap + col + inc - disb - exp - profW);
+                return (
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-bold text-slate-900">বর্তমান হাতে নগদ ব্যালেন্স সমন্বয় বিশ্লেষণ</h3>
+                        <p className="text-[11px] text-slate-500">
+                          নতুন ঋণ বিতরণ, কিস্তি আদায়, উদ্যোক্তা সঞ্চয় বা আয়-ব্যয় পরিবর্তনের সাথে সাথে এই নগদ ব্যালেন্স স্বয়ংক্রিয়ভাবে সমন্বিত হয়
+                        </p>
+                      </div>
+                      <div className={`font-mono tabular-nums text-base font-bold ${cur < 0 ? 'text-red-700' : 'text-[#0B5D38]'}`}>
+                        {cur < 0 ? '-' : ''}
+                        {formatBDT(Math.abs(cur))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 pt-2 border-t border-slate-100">
+                      <div>
+                        <div className="text-[11px] text-slate-500">(+) মূলধন ও সঞ্চয়</div>
+                        <div className="font-mono tabular-nums font-bold text-[#0B5D38] mt-0.5">+{formatBDT(cap)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">(+) কিস্তি আদায়</div>
+                        <div className="font-mono tabular-nums font-bold text-[#0B5D38] mt-0.5">+{formatBDT(col)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">(+) অন্যান্য আয়</div>
+                        <div className="font-mono tabular-nums font-bold text-[#0B5D38] mt-0.5">+{formatBDT(inc)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">(-) ঋণ বিতরণ</div>
+                        <div className="font-mono tabular-nums font-bold text-red-700 mt-0.5">-{formatBDT(disb)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">(-) অন্যান্য ব্যয়</div>
+                        <div className="font-mono tabular-nums font-bold text-red-700 mt-0.5">-{formatBDT(exp)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">(-) লভ্যাংশ উত্তোলন</div>
+                        <div className="font-mono tabular-nums font-bold text-red-700 mt-0.5">-{formatBDT(profW)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">প্রারম্ভিক সমন্বয়</div>
+                        <div className="font-mono tabular-nums font-semibold text-slate-700 mt-0.5">
+                          {openingAdj >= 0 ? '+' : '-'}
+                          {formatBDT(Math.abs(openingAdj))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Row 2: 3 Cycle & Forecast Summary Cards */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -1760,14 +2027,24 @@ export function AdminConsole({
                   <div className="pt-2.5 border-t border-slate-100 space-y-1 text-xs">
                     <div className="flex justify-between">
                       <span className="text-slate-600">পূর্বের অবশিষ্ট নগদ (+)</span>
-                      <span className="font-mono tabular-nums font-semibold text-slate-900">
-                        {formatBDT(overview.summary.currentBalance || 0)}
+                      <span
+                        className={`font-mono tabular-nums font-semibold ${
+                          (overview.summary.currentBalance || 0) < 0 ? 'text-red-700' : 'text-slate-900'
+                        }`}
+                      >
+                        {(overview.summary.currentBalance || 0) < 0 ? '-' : ''}
+                        {formatBDT(Math.abs(overview.summary.currentBalance || 0))}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-600">নতুন লোন প্রদানযোগ্য তহবিল</span>
-                      <span className="font-mono tabular-nums font-bold text-[#F58220]">
-                        {formatBDT(overview.summary.nextMonthLoanableAmount || 0)}
+                      <span
+                        className={`font-mono tabular-nums font-bold ${
+                          (overview.summary.nextMonthLoanableAmount || 0) < 0 ? 'text-red-700' : 'text-[#F58220]'
+                        }`}
+                      >
+                        {(overview.summary.nextMonthLoanableAmount || 0) < 0 ? '-' : ''}
+                        {formatBDT(Math.abs(overview.summary.nextMonthLoanableAmount || 0))}
                       </span>
                     </div>
                   </div>
@@ -1835,6 +2112,12 @@ export function AdminConsole({
                   currentBalance={overview.summary.currentBalance || 0}
                 />
               </div>
+
+              {/* Row 3C: Payment Method & Other Income/Expense Monthly Analytics */}
+              <PaymentMethodAndLedgerChart
+                paymentMethodStats={overview.paymentMethodStats || []}
+                otherLedgerMonthlySeries={overview.otherLedgerMonthlySeries || []}
+              />
 
               {/* Row 4: Founders Capital Split & Field Collector Performance */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -2136,6 +2419,7 @@ export function AdminConsole({
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      setModalError('');
                                       setCollectTarget({ member: m, loan: activeLoan });
                                       setCollectAmount(String(activeLoan.installment_amount));
                                       setCollectTrxId('');
@@ -2149,7 +2433,10 @@ export function AdminConsole({
                                 {canMutate && (
                                   <button
                                     type="button"
-                                    onClick={() => setIssueLoanMember(m)}
+                                    onClick={() => {
+                                      setModalError('');
+                                      setIssueLoanMember(m);
+                                    }}
                                     className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-[#F58220] hover:bg-orange-600 rounded-md whitespace-nowrap"
                                     title="এই গ্রাহকের নামে নতুন বা পুনরায় ঋণ ইস্যু করুন"
                                   >
@@ -2317,8 +2604,11 @@ export function AdminConsole({
                 {['superadmin', 'admin'].includes(authUser.role) && (
                   <button
                     type="button"
-                    onClick={() => setAddInvestorOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                    onClick={() => {
+                      setModalError('');
+                      setAddInvestorOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     নতুন বিনিয়োগকারী
@@ -2354,6 +2644,10 @@ export function AdminConsole({
                   </button>
                 </div>
               )}
+
+              {otherLedger?.founderMonthlySavings?.length ? (
+                <FounderMonthlySavingsChart rows={otherLedger.founderMonthlySavings} />
+              ) : null}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {investors.map((inv) => (
@@ -2462,11 +2756,28 @@ export function AdminConsole({
                         <>
                           <button
                             type="button"
+                            disabled={submittingAction}
+                            onClick={async () => {
+                              setSubmittingAction(true);
+                              try {
+                                await submitInvestorTransaction(inv, 'savings', 2000, 'মাসিক সঞ্চয় জমা');
+                              } finally {
+                                setSubmittingAction(false);
+                              }
+                            }}
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg whitespace-nowrap shrink-0 disabled:opacity-60"
+                            title="এক ক্লিকে ২,০০০ টাকা মাসিক সঞ্চয় জমা করুন"
+                          >
+                            + ৳২,০০০ সঞ্চয়
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => {
+                              setModalError('');
                               setInvTxForm({ txType: 'savings', amount: '2000', note: 'মাসিক সঞ্চয় জমা' });
                               setInvTxTarget(inv);
                             }}
-                            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                            className="px-3 py-1.5 text-xs font-semibold text-[#0B5D38] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0"
                           >
                             + সঞ্চয় / মূলধন
                           </button>
@@ -4914,21 +5225,47 @@ export function AdminConsole({
                   const total = Math.round(p * (1 + r / 100));
                   const per = Math.round(total / n);
                   return (
-                    <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-[#0B5D38] font-mono tabular-nums flex flex-wrap justify-between gap-2">
-                      <span>মোট প্রদেয়: {formatBDT(total)}</span>
-                      <span>
-                        প্রতি কিস্তি ({toBanglaDigits(n)}টি): <strong>{formatBDT(per)}</strong>
-                      </span>
+                    <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-[#0B5D38] font-mono tabular-nums space-y-1">
+                      <div className="flex flex-wrap justify-between gap-2">
+                        <span>মোট প্রদেয়: {formatBDT(total)}</span>
+                        <span>
+                          প্রতি কিস্তি ({toBanglaDigits(n)}টি): <strong>{formatBDT(per)}</strong>
+                        </span>
+                      </div>
+                      {overview && (() => {
+                        const cur = overview.summary.currentBalance || 0;
+                        const after = cur - p;
+                        return (
+                          <div className="pt-1 border-t border-emerald-200/70 flex flex-wrap justify-between gap-2 text-slate-700">
+                            <span>হাতে নগদ প্রভাব:</span>
+                            <span>
+                              {cur < 0 ? '-' : ''}
+                              {formatBDT(Math.abs(cur))} →{' '}
+                              <strong className={after < 0 ? 'text-red-700' : 'text-[#0B5D38]'}>
+                                {after < 0 ? '-' : ''}
+                                {formatBDT(Math.abs(after))}
+                              </strong>
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })()}
               </div>
 
+              {modalError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                  {modalError}
+                </div>
+              )}
+
               <button
                 type="submit"
-                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                disabled={submittingAction}
+                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg disabled:opacity-60"
               >
-                গ্রাহক সংরক্ষণ করুন
+                {submittingAction ? 'সংরক্ষণ হচ্ছে...' : 'গ্রাহক সংরক্ষণ করুন'}
               </button>
             </form>
           </div>
@@ -4937,7 +5274,7 @@ export function AdminConsole({
 
       {/* Collect Installment Modal */}
       {collectTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
               <div>
@@ -4998,11 +5335,17 @@ export function AdminConsole({
                   className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg"
                 />
               </div>
+              {modalError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                  {modalError}
+                </div>
+              )}
               <button
                 type="submit"
-                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                disabled={submittingAction}
+                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg disabled:opacity-60"
               >
-                কিস্তি জমা ও রসিদ প্রিন্ট করুন
+                {submittingAction ? 'জমা হচ্ছে...' : 'কিস্তি জমা ও রসিদ প্রিন্ট করুন'}
               </button>
             </form>
           </div>
@@ -5011,7 +5354,7 @@ export function AdminConsole({
 
       {/* Issue Loan Modal */}
       {issueLoanMember && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
               <div>
@@ -5075,11 +5418,30 @@ export function AdminConsole({
                 const total = Math.round(p * (1 + r / 100));
                 const per = Math.round(total / n);
                 return (
-                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-[#0B5D38] font-mono tabular-nums flex justify-between">
-                    <span>মোট প্রদেয়: {formatBDT(total)}</span>
-                    <span>
-                      প্রতি কিস্তি: <strong>{formatBDT(per)}</strong>
-                    </span>
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-[#0B5D38] font-mono tabular-nums space-y-1">
+                    <div className="flex justify-between">
+                      <span>মোট প্রদেয়: {formatBDT(total)}</span>
+                      <span>
+                        প্রতি কিস্তি: <strong>{formatBDT(per)}</strong>
+                      </span>
+                    </div>
+                    {overview && (() => {
+                      const cur = overview.summary.currentBalance || 0;
+                      const after = cur - p;
+                      return (
+                        <div className="pt-1 border-t border-emerald-200/70 flex justify-between text-slate-700">
+                          <span>হাতে নগদ প্রভাব:</span>
+                          <span>
+                            {cur < 0 ? '-' : ''}
+                            {formatBDT(Math.abs(cur))} →{' '}
+                            <strong className={after < 0 ? 'text-red-700' : 'text-[#0B5D38]'}>
+                              {after < 0 ? '-' : ''}
+                              {formatBDT(Math.abs(after))}
+                            </strong>
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })()}
@@ -5092,11 +5454,17 @@ export function AdminConsole({
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
                 />
               </div>
+              {modalError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                  {modalError}
+                </div>
+              )}
               <button
                 type="submit"
-                className="w-full py-2.5 text-sm font-semibold text-white bg-[#F58220] hover:bg-orange-600 rounded-lg"
+                disabled={submittingAction}
+                className="w-full py-2.5 text-sm font-semibold text-white bg-[#F58220] hover:bg-orange-600 rounded-lg disabled:opacity-60"
               >
-                ঋণ অনুমোদন করুন
+                {submittingAction ? 'অনুমোদন হচ্ছে...' : 'ঋণ অনুমোদন করুন'}
               </button>
             </form>
           </div>
@@ -5204,11 +5572,17 @@ export function AdminConsole({
                   />
                 </div>
               </div>
+              {modalError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                  {modalError}
+                </div>
+              )}
               <button
                 type="submit"
-                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                disabled={submittingAction}
+                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg disabled:opacity-60"
               >
-                বিনিয়োগকারী তৈরি করুন
+                {submittingAction ? 'তৈরি হচ্ছে...' : 'বিনিয়োগকারী তৈরি করুন'}
               </button>
             </form>
           </div>
@@ -5217,7 +5591,7 @@ export function AdminConsole({
 
       {/* Edit Investor Profile & Photo Modal */}
       {editInvestorTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">
@@ -5297,11 +5671,17 @@ export function AdminConsole({
                   />
                 </div>
               </div>
+              {modalError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                  {modalError}
+                </div>
+              )}
               <button
                 type="submit"
-                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                disabled={submittingAction}
+                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg disabled:opacity-60"
               >
-                পরিবর্তন সংরক্ষণ করুন
+                {submittingAction ? 'সংরক্ষণ হচ্ছে...' : 'পরিবর্তন সংরক্ষণ করুন'}
               </button>
             </form>
           </div>
@@ -5310,7 +5690,7 @@ export function AdminConsole({
 
       {/* Investor Transaction Modal */}
       {invTxTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">লেনদেন এন্ট্রি — {invTxTarget.full_name}</h3>
@@ -5352,11 +5732,17 @@ export function AdminConsole({
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg"
                 />
               </div>
+              {modalError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                  {modalError}
+                </div>
+              )}
               <button
                 type="submit"
-                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                disabled={submittingAction}
+                className="w-full py-2.5 text-sm font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg disabled:opacity-60"
               >
-                হিসাবে যুক্ত করুন
+                {submittingAction ? 'যুক্ত হচ্ছে...' : 'হিসাবে যুক্ত করুন'}
               </button>
             </form>
           </div>
@@ -5648,7 +6034,10 @@ export function AdminConsole({
                     {canMutate && (
                       <button
                         type="button"
-                        onClick={() => setIssueLoanMember(detailMember)}
+                        onClick={() => {
+                          setModalError('');
+                          setIssueLoanMember(detailMember);
+                        }}
                         className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#F58220] hover:bg-orange-600 rounded-lg"
                       >
                         <Plus className="w-3.5 h-3.5" />
@@ -5730,6 +6119,7 @@ export function AdminConsole({
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      setModalError('');
                                       setCollectTarget({ member: detailMember, loan });
                                       setCollectAmount(String(loan.installment_amount));
                                       setCollectTrxId('');
@@ -6204,7 +6594,7 @@ export function AdminConsole({
 
       {/* Founder Monthly Savings Add / Edit Modal */}
       {founderSavingModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-slate-200 w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden shadow-xl">
             <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
               <h3 className="text-base font-bold text-slate-900">
@@ -6301,7 +6691,8 @@ export function AdminConsole({
           ikbal: 'ikbal',
           mikail: 'mikail',
         };
-        const founderCol = founderKeyMap[detailInvestor.username];
+        const normalizedUsername = detailInvestor.username.toLowerCase().replace(/_founder$/, '');
+        const founderCol = founderKeyMap[normalizedUsername];
         const monthlyRows = founderCol && otherLedger ? otherLedger.founderMonthlySavings : [];
 
         return (
@@ -6420,7 +6811,7 @@ export function AdminConsole({
                   </div>
                 </div>
 
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="font-bold text-slate-900">
                       মূলধন, সঞ্চয় ও লভ্যাংশ লেনদেনের ইতিহাস ({toBanglaDigits(txs.length)}টি)
@@ -6429,16 +6820,75 @@ export function AdminConsole({
                       <button
                         type="button"
                         onClick={() => {
+                          setModalError('');
                           setInvTxForm({ txType: 'savings', amount: '2000', note: 'মাসিক সঞ্চয় জমা' });
                           setInvTxTarget(detailInvestor);
                         }}
-                        className="no-print inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#0B5D38] hover:bg-[#074227] rounded-lg"
+                        className="no-print inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        নতুন সঞ্চয় / লেনদেন জমা
+                        পূর্ণ ফর্মে এন্ট্রি
                       </button>
                     )}
                   </div>
+
+                  {isAdminAccess && (
+                    <form
+                      onSubmit={handleInlineInvestorTx}
+                      className="no-print p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
+                    >
+                      <div className="sm:col-span-3">
+                        <label className="block text-[11px] font-semibold text-emerald-950 mb-1">
+                          দ্রুত সঞ্চয় / লেনদেন
+                        </label>
+                        <select
+                          value={inlineInvTx.txType}
+                          onChange={(e) =>
+                            setInlineInvTx({
+                              ...inlineInvTx,
+                              txType: e.target.value as typeof inlineInvTx.txType,
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 bg-white border border-emerald-300 rounded-lg text-xs"
+                        >
+                          <option value="savings">মাসিক সঞ্চয় জমা</option>
+                          <option value="deposit">নতুন মূলধন জমা</option>
+                          <option value="profit">লভ্যাংশ বণ্টন</option>
+                          <option value="withdrawal">লভ্যাংশ উত্তোলন</option>
+                        </select>
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-[11px] font-semibold text-emerald-950 mb-1">পরিমাণ (৳)</label>
+                        <input
+                          type="number"
+                          required
+                          min={1}
+                          value={inlineInvTx.amount}
+                          onChange={(e) => setInlineInvTx({ ...inlineInvTx, amount: e.target.value })}
+                          className="w-full px-2.5 py-1.5 bg-white border border-emerald-300 rounded-lg font-mono text-xs"
+                        />
+                      </div>
+                      <div className="sm:col-span-4">
+                        <label className="block text-[11px] font-semibold text-emerald-950 mb-1">বিবরণ / মাস</label>
+                        <input
+                          type="text"
+                          value={inlineInvTx.note}
+                          onChange={(e) => setInlineInvTx({ ...inlineInvTx, note: e.target.value })}
+                          placeholder="যেমন: ডিসেম্বর ২০২৬ সঞ্চয়"
+                          className="w-full px-2.5 py-1.5 bg-white border border-emerald-300 rounded-lg text-xs"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <button
+                          type="submit"
+                          disabled={submittingAction}
+                          className="w-full py-1.5 px-3 bg-[#0B5D38] hover:bg-[#074227] text-white font-semibold rounded-lg text-xs whitespace-nowrap disabled:opacity-60"
+                        >
+                          {submittingAction ? 'জমা...' : '+ জমা করুন'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
 
                   <div className="border border-slate-200 rounded-lg overflow-x-auto">
                     <table className="w-full text-left">

@@ -208,6 +208,91 @@ async function notifyWhatsAppIfConfigured(memberId: number | null, phone: string
   }
 }
 
+function normalizeLoanRow(l: Record<string, unknown>) {
+  return {
+    ...l,
+    id: Number(l.id),
+    member_id: Number(l.member_id),
+    principal_amount: Number(l.principal_amount || 0),
+    interest_rate: Number(l.interest_rate || 0),
+    total_payable: Number(l.total_payable || 0),
+    installment_amount: Number(l.installment_amount || 0),
+    total_installments: Number(l.total_installments || 0),
+    paid_installments: Number(l.paid_installments || 0),
+    paid_amount: Number(l.paid_amount || 0),
+  };
+}
+
+function normalizeInstallmentRow(i: Record<string, unknown>) {
+  return {
+    ...i,
+    id: Number(i.id),
+    loan_id: Number(i.loan_id),
+    member_id: Number(i.member_id),
+    installment_no: Number(i.installment_no || 0),
+    amount: Number(i.amount || 0),
+  };
+}
+
+function normalizeInvestorRow(inv: Record<string, unknown>) {
+  return {
+    ...inv,
+    id: Number(inv.id),
+    user_id: inv.user_id !== null && inv.user_id !== undefined ? Number(inv.user_id) : null,
+    initial_capital: Number(inv.initial_capital || 0),
+    monthly_savings: Number(inv.monthly_savings || 0),
+    invested_amount: Number(inv.invested_amount || 0),
+    share_percent: Number(inv.share_percent || 0),
+    total_profit_earned: Number(inv.total_profit_earned || 0),
+    profit_withdrawn: Number(inv.profit_withdrawn || 0),
+  };
+}
+
+function normalizeInvestorTxRow(t: Record<string, unknown>) {
+  return {
+    ...t,
+    id: Number(t.id),
+    investor_id: Number(t.investor_id),
+    amount: Number(t.amount || 0),
+  };
+}
+
+function computeSeedBaselines() {
+  const seed = loadPdfSeed();
+  const seedMeta = seed?.meta;
+  const baseCapital = Number(seedMeta?.totalCapital ?? 1361000);
+  const baseDisbursed = seed?.loans?.length
+    ? seed.loans.reduce((s, l) => s + Number(l.principal || 0), 0)
+    : 6195000;
+  const baseCollected = seed?.loans?.length
+    ? seed.loans.reduce((s, l) => s + Number(l.totalPaid || 0), 0)
+    : 4888500;
+  const baseOtherIncome = Number(seedMeta?.otherIncomeTotal ?? 40500);
+  const baseOtherExpense = Number(seedMeta?.otherExpenseTotal ?? 41550);
+  const baseCashBalance = Number(seedMeta?.currentBalance ?? 5650);
+  const baseExpectedCollection = Number(seedMeta?.nextMonthExpectedCollection ?? 372000);
+  const baseCompletedProfitNote = Number(seedMeta?.completedProfitNote ?? 247500);
+  const baseClosedProfit = seed?.loans?.length
+    ? seed.loans
+        .filter((l) => l.status === 'closed')
+        .reduce((s, l) => s + (Number(l.totalPayable || 0) - Number(l.principal || 0)), 0)
+    : 499000;
+
+  return {
+    seedMeta,
+    baseCapital,
+    baseDisbursed,
+    baseCollected,
+    baseOtherIncome,
+    baseOtherExpense,
+    baseCashBalance,
+    baseExpectedCollection,
+    baseNextDue: 370000,
+    baseCompletedProfitNote,
+    baseClosedProfit,
+  };
+}
+
 export function createApiApp(): express.Express {
   const app = express();
   app.use(express.json({ limit: '8mb' }));
@@ -673,17 +758,40 @@ export function createApiApp(): express.Express {
            COUNT(*) as "totalLoans"
          FROM loans`
       );
-      const investorRow = await dbGet<{ totalCapital: string | number }>(
-        'SELECT COALESCE(SUM(invested_amount), 0) as "totalCapital" FROM investors'
+      const investorRow = await dbGet<{ totalCapital: string | number; totalProfitWithdrawn: string | number }>(
+        'SELECT COALESCE(SUM(invested_amount), 0) as "totalCapital", COALESCE(SUM(profit_withdrawn), 0) as "totalProfitWithdrawn" FROM investors'
       );
+      const otherRow = await dbGet<{ otherIncome: string | number; otherExpense: string | number }>(
+        `SELECT
+          (SELECT COALESCE(SUM(amount), 0) FROM other_ledger WHERE entry_type = 'income') as "otherIncome",
+          (SELECT COALESCE(SUM(amount), 0) FROM other_ledger WHERE entry_type = 'expense') as "otherExpense"`
+      );
+
+      const b = computeSeedBaselines();
+      const totalDisbursed = Number(loanStats?.totalDisbursed || 0);
+      const totalCollected = Number(loanStats?.totalCollected || 0);
+      const investorCapital = Number(investorRow?.totalCapital || 0);
+      const profitWithdrawn = Number(investorRow?.totalProfitWithdrawn || 0);
+      const otherIncome = Number(otherRow?.otherIncome || 0);
+      const otherExpense = Number(otherRow?.otherExpense || 0);
+
+      const currentBalance =
+        b.baseCashBalance +
+        (investorCapital - b.baseCapital) +
+        (totalCollected - b.baseCollected) +
+        (otherIncome - b.baseOtherIncome) -
+        (totalDisbursed - b.baseDisbursed) -
+        (otherExpense - b.baseOtherExpense) -
+        profitWithdrawn;
 
       res.json({
         memberCount: Number(memberCountRow?.c || 0),
-        totalDisbursed: Number(loanStats?.totalDisbursed || 0),
-        totalCollected: Number(loanStats?.totalCollected || 0),
+        totalDisbursed,
+        totalCollected,
         totalOutstanding: Number(loanStats?.totalOutstanding || 0),
         totalLoans: Number(loanStats?.totalLoans || 0),
-        investorCapital: Number(investorRow?.totalCapital || 0),
+        investorCapital,
+        currentBalance,
       });
     })
   );
@@ -1158,8 +1266,17 @@ export function createApiApp(): express.Express {
           (SELECT COALESCE(SUM(initial_capital), 0) FROM investors) as "initialCapital",
           (SELECT COALESCE(SUM(monthly_savings), 0) FROM investors) as "totalSavings",
           (SELECT COALESCE(SUM(invested_amount), 0) FROM investors) as "totalInvestorCapital",
+          (SELECT COALESCE(SUM(profit_withdrawn), 0) FROM investors) as "totalProfitWithdrawn",
           (SELECT COALESCE(SUM(amount), 0) FROM other_ledger WHERE entry_type = 'income') as "otherIncomeTotal",
           (SELECT COALESCE(SUM(amount), 0) FROM other_ledger WHERE entry_type = 'expense') as "otherExpenseTotal",
+          (SELECT COALESCE(SUM(total_payable - principal_amount), 0) FROM loans WHERE status = 'closed') as "closedLoansProfit",
+          (SELECT COALESCE(SUM(
+            CASE
+              WHEN (total_payable - paid_amount) < ROUND(total_payable * 1.0 / CASE WHEN total_installments > 12 THEN total_installments ELSE 12 END)
+              THEN (total_payable - paid_amount)
+              ELSE ROUND(total_payable * 1.0 / CASE WHEN total_installments > 12 THEN total_installments ELSE 12 END)
+            END
+          ), 0) FROM loans WHERE status != 'closed' AND total_payable > paid_amount) as "liveNextDue",
           (SELECT COUNT(*) FROM payment_requests WHERE status = 'pending') as "pendingPayments"`
       );
 
@@ -1168,7 +1285,7 @@ export function createApiApp(): express.Express {
         summary[k] = Number(v || 0);
       }
 
-      const recentInstallments = await dbAll(
+      const recentInstallmentsRaw = await dbAll<Record<string, unknown>>(
         `SELECT i.*, m.name as member_name, m.member_no, m.phone as member_phone, m.photo_url as member_photo, l.loan_code
          FROM installments i
          JOIN members m ON m.id = i.member_id
@@ -1176,14 +1293,22 @@ export function createApiApp(): express.Express {
          ORDER BY i.paid_at DESC, i.id DESC
          LIMIT 12`
       );
+      const recentInstallments = recentInstallmentsRaw.map(normalizeInstallmentRow);
 
-      const pendingRequests = await dbAll(
+      const pendingRequestsRaw = await dbAll<Record<string, unknown>>(
         `SELECT pr.*, m.name as member_name, m.member_no, m.phone as member_phone, l.loan_code
          FROM payment_requests pr
          JOIN members m ON m.id = pr.member_id
          JOIN loans l ON l.id = pr.loan_id
          ORDER BY CASE WHEN pr.status = 'pending' THEN 0 ELSE 1 END, pr.id DESC`
       );
+      const pendingRequests = pendingRequestsRaw.map((pr) => ({
+        ...pr,
+        id: Number(pr.id),
+        member_id: Number(pr.member_id),
+        loan_id: Number(pr.loan_id),
+        amount: Number(pr.amount || 0),
+      }));
 
       const collectedByMonth = await dbAll<{ ym: string; total: string | number }>(
         `SELECT substr(paid_at, 1, 7) as ym, COALESCE(SUM(amount), 0) as total
@@ -1227,15 +1352,42 @@ export function createApiApp(): express.Express {
         };
       });
 
-      const seedMeta = loadPdfSeed()?.meta;
+      // Dynamic Cash-in-Hand & Forecast Calculations anchored to official PDF snapshot
+      const b = computeSeedBaselines();
+      const rawNetCashFlow =
+        summary.totalInvestorCapital +
+        summary.totalCollected +
+        summary.otherIncomeTotal -
+        summary.totalDisbursed -
+        summary.otherExpenseTotal -
+        (summary.totalProfitWithdrawn || 0);
+
+      const baselineCashAdjustment =
+        b.baseCashBalance -
+        (b.baseCapital + b.baseCollected + b.baseOtherIncome - b.baseDisbursed - b.baseOtherExpense);
+
+      const currentBalance = rawNetCashFlow + baselineCashAdjustment;
+      const nextMonthExpectedCollection = Math.max(
+        0,
+        b.baseExpectedCollection + ((summary.liveNextDue || 0) - b.baseNextDue)
+      );
+      const nextMonthEstimatedRisk = Math.round(nextMonthExpectedCollection * 0.2);
+      const nextMonthLoanableAmount = currentBalance + nextMonthExpectedCollection - nextMonthEstimatedRisk;
+      const completedProfitNote = Math.max(
+        0,
+        b.baseCompletedProfitNote + ((summary.closedLoansProfit || 0) - b.baseClosedProfit)
+      );
+
       const forecast = {
-        currentBalance: seedMeta?.currentBalance ?? 5650,
-        completedProfitNote: seedMeta?.completedProfitNote ?? 247500,
-        nextMonthExpectedCollection: seedMeta?.nextMonthExpectedCollection ?? 372000,
-        nextMonthEstimatedRisk: seedMeta?.nextMonthEstimatedRisk ?? 74400,
-        nextMonthLoanableAmount: seedMeta?.nextMonthLoanableAmount ?? 303250,
-        pdfReportedCollected: seedMeta?.pdfReportedCollected ?? 4884500,
-        pdfReportedDue: seedMeta?.pdfReportedDue ?? 2549500,
+        currentBalance,
+        rawNetCashFlow,
+        baselineCashAdjustment,
+        completedProfitNote,
+        nextMonthExpectedCollection,
+        nextMonthEstimatedRisk,
+        nextMonthLoanableAmount,
+        pdfReportedCollected: b.seedMeta?.pdfReportedCollected ?? 4884500,
+        pdfReportedDue: b.seedMeta?.pdfReportedDue ?? 2549500,
       };
 
       const todayIso = new Date().toISOString().slice(0, 10);
@@ -1264,6 +1416,43 @@ export function createApiApp(): express.Express {
          ORDER BY total_collected DESC
          LIMIT 8`
       );
+
+      const paymentMethodRows = await dbAll<{
+        payment_method: string;
+        cnt: string | number;
+        total: string | number;
+      }>(
+        `SELECT payment_method, COUNT(*) as cnt, COALESCE(SUM(amount), 0) as total
+         FROM installments
+         GROUP BY payment_method
+         ORDER BY total DESC`
+      );
+
+      const otherLedgerRows = await dbAll<{
+        entry_month: string;
+        entry_type: 'income' | 'expense';
+        total: string | number;
+        min_serial: string | number;
+      }>(
+        `SELECT entry_month, entry_type, COALESCE(SUM(amount), 0) as total, COALESCE(MIN(serial_no), 9999) as min_serial
+         FROM other_ledger
+         GROUP BY entry_month, entry_type
+         ORDER BY min_serial ASC`
+      );
+
+      const ledgerMonthMap = new Map<string, { month: string; income: number; expense: number; order: number }>();
+      for (const r of otherLedgerRows) {
+        const key = (r.entry_month || 'অন্যান্য').trim();
+        const cur = ledgerMonthMap.get(key) || { month: key, income: 0, expense: 0, order: Number(r.min_serial || 9999) };
+        if (r.entry_type === 'income') cur.income += Number(r.total || 0);
+        else cur.expense += Number(r.total || 0);
+        cur.order = Math.min(cur.order, Number(r.min_serial || 9999));
+        ledgerMonthMap.set(key, cur);
+      }
+      const otherLedgerMonthlySeries = Array.from(ledgerMonthMap.values())
+        .sort((a, b2) => a.order - b2.order)
+        .slice(-12)
+        .map(({ month, income, expense }) => ({ month, income, expense }));
 
       const rawInstSum = await dbGet<{ total: string | number }>(
         'SELECT COALESCE(SUM(amount), 0) as total FROM installments'
@@ -1315,6 +1504,12 @@ export function createApiApp(): express.Express {
           installmentCount: Number(c.installment_count || 0),
           totalCollected: Number(c.total_collected || 0),
         })),
+        paymentMethodStats: paymentMethodRows.map((pm) => ({
+          method: pm.payment_method || 'cash',
+          count: Number(pm.cnt || 0),
+          total: Number(pm.total || 0),
+        })),
+        otherLedgerMonthlySeries,
         recentInstallments,
         pendingRequests,
         monthlySeries,
@@ -1327,20 +1522,28 @@ export function createApiApp(): express.Express {
     '/api/admin/other-ledger',
     requireAuth(['superadmin', 'admin', 'staff', 'viewer']),
     wrap(async (_req, res) => {
-      const income = await dbAll(
+      const incomeRaw = await dbAll<Record<string, unknown>>(
         "SELECT * FROM other_ledger WHERE entry_type = 'income' ORDER BY serial_no DESC, id DESC"
       );
-      const expense = await dbAll(
+      const expenseRaw = await dbAll<Record<string, unknown>>(
         "SELECT * FROM other_ledger WHERE entry_type = 'expense' ORDER BY serial_no DESC, id DESC"
       );
-      const founderMonthlySavings = await dbAll(
+      const founderSavRaw = await dbAll<Record<string, unknown>>(
         'SELECT id, month_label as month, faysal, noman, tajul, ikbal, mikail FROM founder_monthly_savings ORDER BY sort_order ASC, id ASC'
       );
 
       res.json({
-        income,
-        expense,
-        founderMonthlySavings,
+        income: incomeRaw.map((r) => ({ ...r, id: Number(r.id), serial_no: Number(r.serial_no || 0), amount: Number(r.amount || 0) })),
+        expense: expenseRaw.map((r) => ({ ...r, id: Number(r.id), serial_no: Number(r.serial_no || 0), amount: Number(r.amount || 0) })),
+        founderMonthlySavings: founderSavRaw.map((r) => ({
+          id: Number(r.id),
+          month: String(r.month || ''),
+          faysal: Number(r.faysal || 0),
+          noman: Number(r.noman || 0),
+          tajul: Number(r.tajul || 0),
+          ikbal: Number(r.ikbal || 0),
+          mikail: Number(r.mikail || 0),
+        })),
         loanChargeRules: [
           { range: '১ – ১০,০০০ টাকা', fee: 200 },
           { range: '১১,০০০ – ৩০,০০০ টাকা', fee: 300 },
@@ -1656,16 +1859,18 @@ export function createApiApp(): express.Express {
       );
 
       const loansByMember = new Map<number, Array<Record<string, unknown>>>();
-      for (const l of loans) {
-        const mid = Number(l.member_id);
+      for (const rawLoan of loans) {
+        const l = normalizeLoanRow(rawLoan);
+        const mid = l.member_id;
         const arr = loansByMember.get(mid) || [];
         arr.push(l);
         loansByMember.set(mid, arr);
       }
 
       const instByMember = new Map<number, Array<Record<string, unknown>>>();
-      for (const ins of installments) {
-        const mid = Number(ins.member_id);
+      for (const rawInst of installments) {
+        const ins = normalizeInstallmentRow(rawInst);
+        const mid = ins.member_id;
         const arr = instByMember.get(mid) || [];
         arr.push(ins);
         instByMember.set(mid, arr);
@@ -2556,14 +2761,15 @@ export function createApiApp(): express.Express {
       );
       const userPassMap = new Map(users.map((u) => [Number(u.id), Boolean(u.password_hash)]));
 
-      const enriched = investors.map((inv) => {
-        const invId = Number(inv.id);
-        const uid = inv.user_id ? Number(inv.user_id) : null;
+      const enriched = investors.map((rawInv) => {
+        const inv = normalizeInvestorRow(rawInv);
+        const uid = inv.user_id;
         return {
           ...inv,
-          id: invId,
           hasPassword: uid ? Boolean(userPassMap.get(uid)) : false,
-          transactions: txs.filter((t) => Number(t.investor_id) === invId),
+          transactions: txs
+            .map(normalizeInvestorTxRow)
+            .filter((t) => t.investor_id === inv.id),
         };
       });
       res.json(enriched);
